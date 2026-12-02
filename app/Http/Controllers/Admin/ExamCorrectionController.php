@@ -174,7 +174,7 @@ class ExamCorrectionController extends Controller
         $hasEssayInSession = $package
             ? $package->questions()->withoutGlobalScope('created_by')->where('type', 'essay')->exists()
             : Question::withoutGlobalScope('created_by')->where('subject_id', $session->subject_id)->where('type', 'essay')->exists();
-        $kkm = (float) ($session->subject?->kkm ?? 75);
+        $kkm = $session->getEffectiveKkm();
 
         $query = ExamAttempt::withoutGlobalScope('created_by')
             ->where('exam_session_id', $sessionId)
@@ -315,7 +315,7 @@ class ExamCorrectionController extends Controller
         $objectiveScore = $breakdown['objective_score'];
         $essayScore = $breakdown['essay_score'];
         $displayTotalScore = $breakdown['total_score'];
-        $kkm = (float) ($session?->subject?->kkm ?? 75);
+        $kkm = $session ? $session->getEffectiveKkm() : 75.0;
         $remainingToMax = max(0.0, round(100 - $objectiveScore, 2));
 
         $sessionAttemptIds = ExamAttempt::withoutGlobalScope('created_by')
@@ -465,6 +465,29 @@ class ExamCorrectionController extends Controller
 
         return redirect()->route($this->getBaseRoute() . '.show', $attempt->exam_session_id)
             ->with('success', $successMessage);
+    }
+
+    public function updateKkm(Request $request, $sessionId)
+    {
+        $session = ExamSession::with('subject')->findOrFail($sessionId);
+        $this->authorizeSessionAccess($session);
+
+        $validated = $request->validate([
+            'kkm' => 'nullable|integer|min:0|max:100',
+        ]);
+
+        $session->kkm = array_key_exists('kkm', $validated) && $validated['kkm'] !== null
+            ? (int) $validated['kkm']
+            : null;
+        $session->save();
+
+        $effective = number_format($session->getEffectiveKkm(), 0);
+        $msg = $session->kkm !== null
+            ? "KKM sesi ujian berhasil diperbarui menjadi {$effective}."
+            : "KKM sesi dikembalikan mengikuti default mapel ({$effective}).";
+
+        return redirect()->route($this->getBaseRoute() . '.show', $session->id)
+            ->with('success', $msg);
     }
 
     private function authorizeAttemptFallback($user, ExamAttempt $attempt): void

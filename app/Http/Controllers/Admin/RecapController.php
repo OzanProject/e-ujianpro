@@ -61,7 +61,7 @@ class RecapController extends Controller
                     $summary['avg_score'] = $attempts->avg('score');
                     $summary['max_score'] = $attempts->max('score');
                     $summary['min_score'] = $attempts->min('score');
-                    $kkm = $selectedSession->subject->kkm ?? 75;
+                    $kkm = $selectedSession->getEffectiveKkm();
                     $summary['passed'] = $attempts->where('score', '>=', $kkm)->count(); 
                     $summary['failed'] = $attempts->where('score', '<', $kkm)->count();
                 }
@@ -284,7 +284,7 @@ class RecapController extends Controller
                     ->get();
                 
                 if (is_null($kkm)) {
-                    $kkm = $selectedSession->subject->kkm ?? 75;
+                    $kkm = $selectedSession->getEffectiveKkm();
                 }
             }
         }
@@ -323,7 +323,7 @@ class RecapController extends Controller
             abort(403, 'Unauthorized access.');
         }
 
-        $kkm = $request->input('kkm', $selectedSession->subject->kkm ?? 75);
+        $kkm = $request->input('kkm', $selectedSession->getEffectiveKkm());
         $questions = $selectedSession->examPackage->questions;
 
         $attempts = $selectedSession->attempts()

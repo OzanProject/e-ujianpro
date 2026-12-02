@@ -212,6 +212,7 @@ Route::middleware(['auth', 'role:pengajar'])->prefix('pengajar')->name('pengajar
     Route::get('correction/{session}', [\App\Http\Controllers\Admin\ExamCorrectionController::class, 'show'])->name('correction.show');
     Route::get('correction/{attempt}/grade', [\App\Http\Controllers\Admin\ExamCorrectionController::class, 'edit'])->name('correction.edit');
     Route::put('correction/{attempt}', [\App\Http\Controllers\Admin\ExamCorrectionController::class, 'update'])->name('correction.update');
+    Route::put('correction/{session}/kkm', [\App\Http\Controllers\Admin\ExamCorrectionController::class, 'updateKkm'])->name('correction.update_kkm');
 
     // Reports & Analytics
     Route::get('report', [\App\Http\Controllers\Admin\ReportController::class, 'index'])->name('report.index');

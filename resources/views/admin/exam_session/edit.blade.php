@@ -124,6 +124,14 @@
                                     </select>
                                     <small class="text-muted d-block mt-1">Pilih kelas spesifik agar jadwal ini disembunyikan dari siswa kelas lain.</small>
                                 </div>
+
+                                <div class="form-group mb-0">
+                                    <label class="font-weight-bold text-dark text-sm">KKM Khusus Jadwal Ini (Opsional)</label>
+                                    <input type="number" name="kkm" class="form-control" min="0" max="100"
+                                        value="{{ old('kkm', $examSession->kkm) }}"
+                                        placeholder="Ikuti default Mapel ({{ $examSession->subject?->kkm ?? 75 }})">
+                                    <small class="text-muted d-block mt-1">Kosongkan untuk mengikuti KKM Mapel ({{ $examSession->subject?->kkm ?? 75 }}).</small>
+                                </div>
                             </div>
 
                             <!-- Right Column: Settings -->

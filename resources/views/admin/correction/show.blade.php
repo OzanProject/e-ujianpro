@@ -39,7 +39,23 @@
                         @endif
                     </small>
                 </div>
-                <div class="card-tools">
+                <div class="card-tools d-flex align-items-center flex-wrap" style="gap: 8px;">
+                    <form action="{{ route($baseRoute . '.update_kkm', $session->id) }}" method="POST" class="form-inline">
+                        @csrf
+                        @method('PUT')
+                        <div class="input-group input-group-sm">
+                            <div class="input-group-prepend">
+                                <span class="input-group-text font-weight-bold bg-light">Atur KKM</span>
+                            </div>
+                            <input type="number" name="kkm" min="0" max="100" class="form-control" style="width: 85px;"
+                                value="{{ old('kkm', $session->kkm) }}"
+                                placeholder="{{ $session->subject?->kkm ?? 75 }}"
+                                title="Kosongkan untuk memakai KKM Mapel ({{ $session->subject?->kkm ?? 75 }})">
+                            <div class="input-group-append">
+                                <button type="submit" class="btn btn-info font-weight-bold">Simpan KKM</button>
+                            </div>
+                        </div>
+                    </form>
                     <a href="{{ route($baseRoute . '.index') }}" class="btn btn-default btn-sm rounded-pill px-3">
                         <i class="fas fa-arrow-left mr-1"></i> Kembali
                     </a>

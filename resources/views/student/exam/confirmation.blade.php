@@ -45,7 +45,7 @@
                                 </tr>
                                 <tr>
                                     <th class="text-gray-500 pl-0">Nilai KKM</th>
-                                    <td class="font-weight-bold text-gray-800">{{ $session->subject->kkm ?? 75 }}</td>
+                                    <td class="font-weight-bold text-gray-800">{{ number_format($session->getEffectiveKkm(), 0) }}</td>
                                 </tr>
                                 <tr>
                                     <th class="text-gray-500 pl-0">Ruangan</th>

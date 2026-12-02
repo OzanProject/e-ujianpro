@@ -94,6 +94,7 @@ Route::middleware(['auth', 'role:admin_lembaga,operator,pengajar'])->group(funct
     Route::get('correction/{session}', [\App\Http\Controllers\Admin\ExamCorrectionController::class, 'show'])->name('admin.correction.show');
     Route::get('correction/{attempt}/grade', [\App\Http\Controllers\Admin\ExamCorrectionController::class, 'edit'])->name('admin.correction.edit');
     Route::put('correction/{attempt}', [\App\Http\Controllers\Admin\ExamCorrectionController::class, 'update'])->name('admin.correction.update');
+    Route::put('correction/{session}/kkm', [\App\Http\Controllers\Admin\ExamCorrectionController::class, 'updateKkm'])->name('admin.correction.update_kkm');
 
     // Institution Data
     Route::get('institution', [App\Http\Controllers\Admin\InstitutionController::class, 'index'])->name('admin.institution.index');

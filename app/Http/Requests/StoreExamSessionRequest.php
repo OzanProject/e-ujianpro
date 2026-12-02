@@ -22,6 +22,7 @@ class StoreExamSessionRequest extends FormRequest
             'duration' => 'required|integer|min:1',
             'description' => 'nullable|string',
             'target_kelas' => 'nullable|string|max:20',
+            'kkm' => 'nullable|integer|min:0|max:100',
             'is_active' => 'nullable|boolean',
             'show_score' => 'nullable|boolean',
         ];

@@ -23,6 +23,7 @@ class ExamSession extends Model
         'exam_type_id',
         'created_by', // Added for tenant isolation
         'target_kelas', // Added for class targeting
+        'kkm', // Optional per-session KKM override
     ];
 
     protected $casts = [
@@ -31,7 +32,13 @@ class ExamSession extends Model
         'is_active' => 'boolean',
         'show_score' => 'boolean', // Added
         'duration' => 'integer',
+        'kkm' => 'integer',
     ];
+
+    public function getEffectiveKkm(): float
+    {
+        return (float) ($this->kkm ?? $this->subject?->kkm ?? 75);
+    }
 
     public function examType()
     {

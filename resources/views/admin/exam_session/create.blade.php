@@ -77,7 +77,7 @@
                                                 required>
                                                 <option value="">-- Pilih Mapel --</option>
                                                 @foreach($subjects as $subject)
-                                                    <option value="{{ $subject->id }}" {{ old('subject_id') == $subject->id ? 'selected' : '' }}>
+                                                    <option value="{{ $subject->id }}" data-kkm="{{ $subject->kkm ?? 75 }}" {{ old('subject_id') == $subject->id ? 'selected' : '' }}>
                                                         {{ $subject->name }} ({{ $subject->code }})
                                                     </option>
                                                 @endforeach
@@ -126,6 +126,13 @@
                                         <option value="13" {{ old('target_kelas') == '13' ? 'selected' : '' }}>Kelas 13 / XIII</option>
                                     </select>
                                     <small class="text-muted d-block mt-1">Pilih kelas spesifik agar jadwal ini disembunyikan dari siswa kelas lain.</small>
+                                </div>
+
+                                <div class="form-group mb-0">
+                                    <label class="font-weight-bold text-dark text-sm">KKM Khusus Jadwal Ini (Opsional)</label>
+                                    <input type="number" name="kkm" id="session_kkm" class="form-control" min="0" max="100"
+                                        value="{{ old('kkm') }}" placeholder="Ikuti default Mapel (75)">
+                                    <small class="text-muted d-block mt-1" id="kkm_hint">Kosongkan untuk otomatis memakai KKM dari Mata Pelajaran.</small>
                                 </div>
                             </div>
 
@@ -220,6 +227,10 @@
                     var $filteredOptions = $allPackageOptions.filter('[data-subject="' + subjectId + '"]');
                     $packageSelect.append($filteredOptions);
                 }
+
+                var selectedKkm = $(this).find('option:selected').data('kkm') || 75;
+                $('#session_kkm').attr('placeholder', 'Ikuti default Mapel (' + selectedKkm + ')');
+                $('#kkm_hint').text('Kosongkan untuk otomatis memakai KKM Mapel (' + selectedKkm + ').');
             });
 
             // Jalankan saat pertama kali halaman dimuat

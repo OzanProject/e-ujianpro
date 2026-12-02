@@ -127,6 +127,7 @@ class ExamPackageManagementTest extends TestCase
             $table->dateTime('start_time')->nullable();
             $table->dateTime('end_time')->nullable();
             $table->integer('duration')->default(60);
+            $table->integer('kkm')->nullable();
             $table->boolean('is_active')->default(true);
             $table->boolean('show_score')->default(true);
             $table->string('token')->nullable();

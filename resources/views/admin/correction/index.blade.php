@@ -114,7 +114,7 @@
                                     </td>
                                     <td class="align-middle">
                                         {{ $session->subject?->name ?? '-' }}
-                                        <br><small class="text-muted">Kelas: {{ $session->target_kelas ? 'Kelas ' . $session->target_kelas : 'Semua' }} &bull; KKM: <strong>{{ $session->subject?->kkm ?? 75 }}</strong></small>
+                                        <br><small class="text-muted">Kelas: {{ $session->target_kelas ? 'Kelas ' . $session->target_kelas : 'Semua' }} &bull; KKM: <strong>{{ number_format($session->getEffectiveKkm(), 0) }}</strong></small>
                                     </td>
                                     <td class="align-middle">{{ $session->end_time?->format('d M Y H:i') ?? '-' }}</td>
                                     <td class="align-middle">

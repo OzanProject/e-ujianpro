@@ -170,7 +170,7 @@
                                                 {{ $subject->name ?? 'Mata Pelajaran Tidak Ditemukan' }}
                                             </div>
                                             <div class="exam-subtitle mt-1">
-                                                <span class="badge badge-soft-primary px-2 py-1"><i class="fas fa-bullseye mr-1"></i> KKM: {{ $subject->kkm ?? 75 }}</span>
+                                                <span class="badge badge-soft-primary px-2 py-1"><i class="fas fa-bullseye mr-1"></i> KKM: {{ $session ? number_format($session->getEffectiveKkm(), 0) : ($subject->kkm ?? 75) }}</span>
                                             </div>
                                             <div class="exam-subtitle mt-1">
                                                 <i class="fas fa-calendar-alt mr-1"></i>
@@ -206,7 +206,7 @@
                                             @if($session && $session->show_score)
                                                 @php
                                                     $score = (float) ($attempt->score ?? 0);
-                                                    $kkm = $attempt->examSession->subject->kkm ?? 75;
+                                                    $kkm = $attempt->examSession ? $attempt->examSession->getEffectiveKkm() : ($subject->kkm ?? 75);
                                                     $scoreClass = $score >= $kkm ? 'badge-success' : ($score >= ($kkm - 15) ? 'badge-warning text-white' : 'badge-danger');
                                                 @endphp
                                                 <span class="badge {{ $scoreClass }} score-badge">

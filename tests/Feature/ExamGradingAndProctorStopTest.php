@@ -238,6 +238,7 @@ class ExamGradingAndProctorStopTest extends TestCase
             $table->boolean('show_score')->default(true);
             $table->string('token')->nullable();
             $table->string('target_kelas')->nullable();
+            $table->integer('kkm')->nullable();
             $table->unsignedBigInteger('created_by')->nullable();
             $table->timestamps();
         });
@@ -653,6 +654,28 @@ class ExamGradingAndProctorStopTest extends TestCase
             ->assertViewHas('attempts', fn ($a) => $a->pluck('id')->all() === [$attempt2->id])
             ->assertSee('Siti Siswa')
             ->assertDontSee('Budi Siswa');
+
+        // Quick update KKM on correction show page (override subject default 75 -> 70)
+        $this->actingAs($this->admin, 'web')
+            ->put(route('admin.correction.update_kkm', $session->id), ['kkm' => 70])
+            ->assertRedirect(route('admin.correction.show', $session->id))
+            ->assertSessionHas('success');
+
+        $this->assertEquals(70, $session->fresh()->kkm);
+        $this->assertEquals(70.0, $session->fresh()->getEffectiveKkm());
+        $this->actingAs($this->admin, 'web')
+            ->get(route('admin.correction.edit', $attempt1->id))
+            ->assertOk()
+            ->assertSee('KKM: 70')
+            ->assertSee('Tuntas');
+
+        // Empty KKM resets session override back to subject default (75)
+        $this->actingAs($this->admin, 'web')
+            ->put(route('admin.correction.update_kkm', $session->id), ['kkm' => null])
+            ->assertRedirect(route('admin.correction.show', $session->id));
+
+        $this->assertNull($session->fresh()->kkm);
+        $this->assertEquals(75.0, $session->fresh()->getEffectiveKkm());
     }
 
     public function test_admin_can_create_update_preview_and_student_can_answer_matching_question(): void

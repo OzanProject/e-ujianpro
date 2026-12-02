@@ -114,6 +114,7 @@ class MonitoringManagementTest extends TestCase
             $table->integer('duration')->default(60);
             $table->text('description')->nullable();
             $table->string('target_kelas')->nullable();
+            $table->integer('kkm')->nullable();
             $table->boolean('is_active')->default(true);
             $table->boolean('show_score')->default(true);
             $table->string('token')->nullable();

@@ -111,6 +111,7 @@ class ExamSessionManagementTest extends TestCase
             $table->integer('duration')->default(60);
             $table->text('description')->nullable();
             $table->string('target_kelas')->nullable();
+            $table->integer('kkm')->nullable();
             $table->boolean('is_active')->default(true);
             $table->boolean('show_score')->default(true);
             $table->string('token')->nullable();
@@ -262,12 +263,15 @@ class ExamSessionManagementTest extends TestCase
                 'end_time' => '2026-12-10 10:00:00',
                 'duration' => 90,
                 'target_kelas' => '7',
+                'kkm' => 72,
             ])->assertRedirect(route('admin.exam_session.index'));
 
         $created = ExamSession::firstOrFail();
         $this->assertEquals($this->adminA->id, $created->created_by);
         $this->assertFalse((bool) $created->show_score);
         $this->assertTrue((bool) $created->is_active);
+        $this->assertEquals(72, $created->kkm);
+        $this->assertEquals(72.0, $created->getEffectiveKkm());
         $this->assertEquals('UAS Ganjil', $created->title);
 
         // Reject mismatched exam_package_id (Biologi package under Matematika session)
