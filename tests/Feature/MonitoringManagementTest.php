@@ -83,6 +83,13 @@ class MonitoringManagementTest extends TestCase
             $table->timestamps();
         });
 
+        Schema::create('exam_rooms', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->timestamps();
+        });
+
         Schema::create('students', function (Blueprint $table) {
             $table->id();
             $table->string('name');
@@ -286,11 +293,17 @@ class MonitoringManagementTest extends TestCase
             'created_by' => $this->adminA->id,
         ]);
 
+        $roomId = \DB::table('exam_rooms')->insertGetId([
+            'name' => 'Lab Komputer 1',
+            'created_by' => $this->adminA->id,
+        ]);
+
         $student = Student::create([
             'name' => 'Siswa Uji',
             'nis' => '2026001',
             'password' => Hash::make('password'),
             'kelas' => 'VII-A',
+            'exam_room_id' => $roomId,
             'created_by' => $this->adminA->id,
         ]);
 
@@ -299,6 +312,7 @@ class MonitoringManagementTest extends TestCase
             'student_id' => $student->id,
             'start_time' => now()->subMinutes(5),
             'status' => 'in_progress',
+            'cheat_count' => 1,
             'created_by' => $this->adminA->id,
         ]);
 
@@ -312,25 +326,44 @@ class MonitoringManagementTest extends TestCase
             ->get(route('proctor.monitor.data', ['subdomain' => 'sekolaha', 'session' => $sessionBio->id]))
             ->assertForbidden();
 
-        // Subject teacher can access show, getData (receives NIS), and reset attempt
+        // Subject teacher can access show (with 7-col table, room, stats, XSS helper) and getData
         $this->actingAs($this->pengajarBio, 'web')
             ->get(route('proctor.monitor.show', ['subdomain' => 'sekolaha', 'session' => $sessionBio->id]))
             ->assertOk()
-            ->assertSee('Monitoring Biologi');
+            ->assertSee('Monitoring Biologi')
+            ->assertSee('Lab Komputer 1')
+            ->assertSee('filterStatus')
+            ->assertSee('filterRoom')
+            ->assertSee('escapeHtml')
+            ->assertSee('loadData(true)', false)
+            ->assertSee('1x');
 
         $this->actingAs($this->pengajarBio, 'web')
             ->getJson(route('proctor.monitor.data', ['subdomain' => 'sekolaha', 'session' => $sessionBio->id]))
             ->assertOk()
-            ->assertJsonFragment(['student_number' => '2026001']);
+            ->assertJsonFragment([
+                'student_number' => '2026001',
+                'room_name' => 'Lab Komputer 1',
+            ]);
 
+        // Resetting student attempt resets cheat_count without extending global session end_time
+        $originalEndTime = $sessionBio->end_time->toDateTimeString();
         $this->actingAs($this->pengajarBio, 'web')
             ->postJson(route('proctor.monitor.reset', ['subdomain' => 'sekolaha', 'attempt' => $attempt->id]))
             ->assertOk()
             ->assertJson(['success' => true]);
 
-        // Super admin can monitor any institution
+        $this->assertEquals(0, $attempt->fresh()->cheat_count);
+        $this->assertEquals($originalEndTime, $sessionBio->fresh()->end_time->toDateTimeString());
+
+        // Super admin can monitor institution AND getData resolves school's students
         $this->actingAs($this->superAdmin, 'web')
             ->get(route('proctor.monitor.show', ['subdomain' => 'sekolaha', 'session' => $sessionBio->id]))
             ->assertOk();
+
+        $this->actingAs($this->superAdmin, 'web')
+            ->getJson(route('proctor.monitor.data', ['subdomain' => 'sekolaha', 'session' => $sessionBio->id]))
+            ->assertOk()
+            ->assertJsonFragment(['student_name' => 'Siswa Uji']);
     }
 }
