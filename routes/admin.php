@@ -13,6 +13,7 @@ Route::middleware(['auth', 'role:admin_lembaga,operator,pengajar'])->group(funct
     Route::get('/guide', [\App\Http\Controllers\Admin\GuideController::class, 'index'])->name('admin.guide.index');
 
     // Route Resource Operator
+    Route::get('operator/export-pdf', [\App\Http\Controllers\Admin\OperatorController::class, 'exportPdf'])->name('admin.operator.export_pdf');
     Route::post('operator/bulk-reset-password', [\App\Http\Controllers\Admin\OperatorController::class, 'bulkResetPassword'])->name('admin.operator.bulk_reset_password');
     Route::post('operator/bulk-destroy', [\App\Http\Controllers\Admin\OperatorController::class, 'bulkDestroy'])->name('admin.operator.bulk_destroy');
     Route::post('operator/{id}/reset-password', [\App\Http\Controllers\Admin\OperatorController::class, 'resetPassword'])->name('admin.operator.reset_password');
@@ -60,6 +61,7 @@ Route::middleware(['auth', 'role:admin_lembaga,operator,pengajar'])->group(funct
     Route::post('student/import', [\App\Http\Controllers\Admin\StudentController::class, 'import'])->name('admin.student.import');
     Route::get('student/template', [\App\Http\Controllers\Admin\StudentController::class, 'downloadTemplate'])->name('admin.student.template');
     Route::get('student/export', [\App\Http\Controllers\Admin\StudentController::class, 'export'])->name('admin.student.export');
+    Route::get('student/export-pdf', [\App\Http\Controllers\Admin\StudentController::class, 'exportPdf'])->name('admin.student.export_pdf');
     Route::post('student/bulk-reset-password', [\App\Http\Controllers\Admin\StudentController::class, 'bulkResetPassword'])->name('admin.student.bulk_reset_password');
     Route::post('student/bulk-destroy', [\App\Http\Controllers\Admin\StudentController::class, 'bulkDestroy'])->name('admin.student.bulk_destroy');
     Route::post('student/delete-all', [\App\Http\Controllers\Admin\StudentController::class, 'deleteAll'])->name('admin.student.delete_all');
@@ -115,6 +117,7 @@ Route::middleware(['auth', 'role:admin_lembaga,operator,pengajar'])->group(funct
     // Route Resource Teacher (Guru)
     Route::post('teacher/import', [\App\Http\Controllers\Admin\TeacherController::class, 'import'])->name('admin.teacher.import');
     Route::get('teacher/template', [\App\Http\Controllers\Admin\TeacherController::class, 'downloadTemplate'])->name('admin.teacher.template');
+    Route::get('teacher/export-pdf', [\App\Http\Controllers\Admin\TeacherController::class, 'exportPdf'])->name('admin.teacher.export_pdf');
     Route::post('teacher/bulk-reset-password', [\App\Http\Controllers\Admin\TeacherController::class, 'bulkResetPassword'])->name('admin.teacher.bulk_reset_password');
     Route::post('teacher/bulk-destroy', [\App\Http\Controllers\Admin\TeacherController::class, 'bulkDestroy'])->name('admin.teacher.bulk_destroy');
     Route::post('teacher/{id}/approve', [\App\Http\Controllers\Admin\TeacherController::class, 'approve'])->name('admin.teacher.approve');
@@ -129,6 +132,7 @@ Route::middleware(['auth', 'role:admin_lembaga,operator,pengajar'])->group(funct
     Route::resource('teacher', \App\Http\Controllers\Admin\TeacherController::class)->names('admin.teacher');
 
     // Route Student Group
+    Route::get('student_group/export-pdf', [\App\Http\Controllers\Admin\StudentGroupController::class, 'exportPdf'])->name('admin.student_group.export_pdf');
     Route::post('student_group/sync-from-students', [\App\Http\Controllers\Admin\StudentGroupController::class, 'syncFromStudents'])->name('admin.student_group.sync');
     Route::resource('student_group', \App\Http\Controllers\Admin\StudentGroupController::class)->except(['create', 'edit', 'show'])->names('admin.student_group');
 

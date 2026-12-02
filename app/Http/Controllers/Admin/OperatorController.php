@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Institution;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -52,9 +53,9 @@ class OperatorController extends Controller
     }
 
     /**
-     * Display a listing of the resource.
+     * Build filtered operators query shared by index and exportPdf.
      */
-    public function index(Request $request)
+    protected function buildFilteredOperatorsQuery(Request $request)
     {
         $user = auth()->user();
         $query = User::where('role', 'operator');
@@ -71,9 +72,28 @@ class OperatorController extends Controller
             });
         }
 
-        $operators = $query->orderByRaw('LOWER(name) ASC')->get();
+        return $query->orderByRaw('LOWER(name) ASC');
+    }
+
+    /**
+     * Display a listing of the resource.
+     */
+    public function index(Request $request)
+    {
+        $operators = $this->buildFilteredOperatorsQuery($request)->get();
 
         return view('admin.operator.index', compact('operators'));
+    }
+
+    /**
+     * Printable F4 PDF view for operators list.
+     */
+    public function exportPdf(Request $request)
+    {
+        $operators = $this->buildFilteredOperatorsQuery($request)->get();
+        $institution = Institution::where('user_id', (int) auth()->user()->getInstitutionId())->first();
+
+        return view('admin.operator.export_pdf', compact('operators', 'institution'));
     }
 
     /**

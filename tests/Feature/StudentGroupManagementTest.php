@@ -606,4 +606,67 @@ class StudentGroupManagementTest extends TestCase
         $this->assertDatabaseMissing('users', ['id' => $user1Id]);
         $this->assertDatabaseHas('students', ['id' => $otherStudentId]);
     }
+
+    public function test_student_group_and_student_export_pdf_render_f4_report_with_scope_and_filters(): void
+    {
+        $groupId = DB::table('student_groups')->insertGetId([
+            'name' => 'VIII-A',
+            'created_by' => $this->admin->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        DB::table('students')->insert([
+            [
+                'name' => 'Siswa F4 Putra',
+                'nis' => '8001',
+                'gender' => 'L',
+                'password' => Hash::make('8001'),
+                'kelas' => 'VIII-A',
+                'student_group_id' => $groupId,
+                'created_by' => $this->admin->id,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+            [
+                'name' => 'Siswa F4 Putri',
+                'nis' => '8002',
+                'gender' => 'P',
+                'password' => Hash::make('8002'),
+                'kelas' => 'VIII-A',
+                'student_group_id' => $groupId,
+                'created_by' => $this->admin->id,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+            [
+                'name' => 'Siswa Sekolah B PDF',
+                'nis' => '9001',
+                'gender' => 'L',
+                'password' => Hash::make('9001'),
+                'kelas' => 'VIII-A',
+                'student_group_id' => null,
+                'created_by' => $this->otherAdmin->id,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+        ]);
+
+        $groupPdf = $this->actingAs($this->admin)->get(route('admin.student_group.export_pdf'));
+        $groupPdf->assertStatus(200);
+        $groupPdf->assertSee('215mm 330mm portrait', false);
+        $groupPdf->assertSee('REKAPITULASI DATA KELOMPOK PESERTA (ROMBEL)');
+        $groupPdf->assertSee('VIII-A');
+        $groupPdf->assertSee('SMPN A');
+
+        $studentPdf = $this->actingAs($this->admin)->get(route('admin.student.export_pdf', [
+            'student_group_id' => $groupId,
+        ]));
+        $studentPdf->assertStatus(200);
+        $studentPdf->assertSee('215mm 330mm portrait', false);
+        $studentPdf->assertSee('DAFTAR DATA PESERTA UJIAN');
+        $studentPdf->assertSee('Siswa F4 Putra');
+        $studentPdf->assertSee('Siswa F4 Putri');
+        $studentPdf->assertDontSee('Siswa Sekolah B PDF');
+    }
 }

@@ -94,6 +94,9 @@
                     <div class="card-header d-flex justify-content-between align-items-center flex-wrap">
                         <h3 class="card-title mb-2 mb-md-0">Daftar Guru / Pengajar</h3>
                         <div class="card-tools ml-auto">
+                            <a href="{{ route('admin.teacher.export_pdf', request()->query()) }}" target="_blank" class="btn btn-danger btn-sm mr-1 btn-print-with-date">
+                                <i class="fas fa-file-pdf"></i> Export PDF (F4)
+                            </a>
                             <button type="button" class="btn btn-success btn-sm" data-toggle="modal" data-target="#importExcelModal">
                                 <i class="fas fa-file-excel"></i> Import Excel
                             </button>

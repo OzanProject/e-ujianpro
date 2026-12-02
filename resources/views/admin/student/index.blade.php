@@ -42,7 +42,8 @@
                 <!-- Import Button -->
                 <button type="button" class="btn btn-primary" data-toggle="modal" data-target="#importExcelModal"><i class="fas fa-file-excel"></i> Import Excel</button>
 
-                <a href="{{ route('admin.student.export') }}" class="btn btn-default btn-outline-secondary">Export Data</a> 
+                <a href="{{ route('admin.student.export') }}" class="btn btn-default btn-outline-secondary">Export Excel</a>
+                <a href="{{ route('admin.student.export_pdf', request()->query()) }}" target="_blank" class="btn btn-danger btn-print-with-date"><i class="fas fa-file-pdf"></i> Export PDF (F4)</a> 
                 <button type="button" class="btn btn-success" data-toggle="modal" data-target="#broadcastWhatsappModal"><i class="fab fa-whatsapp"></i> Broadcast WA</button> 
                 
                 <a href="#" onclick="if(confirm('Apakah Anda yakin akan menghapus SEMUA data peserta? Peringatan: Data yang dihapus tidak dapat dikembalikan!')) { document.getElementById('delete-all-form').submit(); }" class="btn btn-danger">Hapus Semua Peserta</a> 

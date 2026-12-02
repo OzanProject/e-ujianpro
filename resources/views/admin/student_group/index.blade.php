@@ -138,9 +138,12 @@
             <div class="card-header d-flex justify-content-between align-items-center flex-wrap">
                 <h3 class="card-title mb-0">Rekap Kelompok Peserta</h3>
                 <div class="ml-auto d-flex align-items-center no-print">
-                    <button type="button" onclick="window.print()" class="btn btn-outline-secondary btn-xs mr-2" title="Cetak rekap kelompok peserta">
-                        <i class="fas fa-print mr-1"></i> Cetak Rekap
-                    </button>
+                    <a href="{{ route('admin.student_group.export_pdf') }}"
+                       target="_blank"
+                       class="btn btn-danger btn-xs mr-2 btn-print-with-date"
+                       title="Export PDF ukuran F4 (1 Halaman)">
+                        <i class="fas fa-file-pdf mr-1"></i> Export PDF (F4)
+                    </a>
                     <form action="{{ route('admin.student_group.sync') }}" method="POST" class="d-inline">
                         @csrf
                         <button type="submit" class="btn btn-outline-primary btn-xs" title="Tarik daftar kelas yang sudah ada di Data Peserta">

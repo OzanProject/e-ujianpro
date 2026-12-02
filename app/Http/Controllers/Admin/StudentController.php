@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Institution;
 use App\Models\Student;
 use App\Models\StudentGroup;
 use App\Models\User;
@@ -16,9 +17,9 @@ use App\Exports\StudentsExport;
 class StudentController extends Controller
 {
     /**
-     * Display a listing of the resource.
+     * Build filtered and sorted students query shared by index and exportPdf.
      */
-    public function index(Request $request)
+    protected function buildFilteredStudentsQuery(Request $request)
     {
         $user = auth()->user();
         $institutionId = (int) $user->getInstitutionId();
@@ -33,9 +34,8 @@ class StudentController extends Controller
             'examRoom',
         ]);
 
-        // Filtering
         if ($request->filled('q')) {
-            $query->where(function($q) use ($request) {
+            $query->where(function ($q) use ($request) {
                 $q->where('name', 'like', '%' . $request->q . '%')
                   ->orWhere('nis', 'like', '%' . $request->q . '%');
             });
@@ -44,7 +44,7 @@ class StudentController extends Controller
         if ($request->filled('student_group_id')) {
             $query->where('student_group_id', $request->student_group_id);
         }
-        
+
         if ($request->filled('exam_room_id')) {
             $value = $request->exam_room_id;
             if ($value == 'null') {
@@ -68,6 +68,16 @@ class StudentController extends Controller
                   ->orderByRaw('LOWER(TRIM(kelas)) ASC')
                   ->orderByRaw('LOWER(name) ASC');
         }
+
+        return $query;
+    }
+
+    /**
+     * Display a listing of the resource.
+     */
+    public function index(Request $request)
+    {
+        $query = $this->buildFilteredStudentsQuery($request);
 
         $perPage = $request->input('per_page', 10);
         $students = $query->paginate($perPage)->appends(request()->query());
@@ -428,6 +438,27 @@ class StudentController extends Controller
     public function export()
     {
         return Excel::download(new StudentsExport, 'data_peserta_' . date('Ymd_His') . '.xlsx');
+    }
+
+    /**
+     * Printable F4 PDF view for students list.
+     */
+    public function exportPdf(Request $request)
+    {
+        $students = $this->buildFilteredStudentsQuery($request)->get();
+        $institution = Institution::where('user_id', (int) auth()->user()->getInstitutionId())->first();
+
+        $summary = [
+            'total' => $students->count(),
+            'male' => $students->filter(fn ($s) => strtoupper(trim((string) $s->gender)) === 'L')->count(),
+            'female' => $students->filter(fn ($s) => strtoupper(trim((string) $s->gender)) === 'P')->count(),
+        ];
+
+        $selectedGroup = $request->filled('student_group_id')
+            ? StudentGroup::withoutGlobalScope('created_by')->find($request->student_group_id)
+            : null;
+
+        return view('admin.student.export_pdf', compact('students', 'institution', 'summary', 'selectedGroup'));
     }
 
     public function printCards()

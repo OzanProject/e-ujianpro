@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Institution;
 use App\Models\Student;
 use App\Models\StudentGroup;
 use Illuminate\Http\Request;
@@ -72,9 +73,9 @@ class StudentGroupController extends Controller
     }
 
     /**
-     * Display a listing of the resource.
+     * Build sorted group summary dataset shared by index and exportPdf.
      */
-    public function index()
+    protected function buildGroupReportData(): array
     {
         $user = auth()->user();
         $institutionId = (int) $user->getInstitutionId();
@@ -106,6 +107,20 @@ class StudentGroupController extends Controller
             $unassignedQuery->where('created_by', $institutionId);
         }
         $unassignedStudentsCount = $unassignedQuery->count();
+
+        return compact('groups', 'summary', 'unassignedStudentsCount');
+    }
+
+    /**
+     * Display a listing of the resource.
+     */
+    public function index()
+    {
+        $user = auth()->user();
+        $data = $this->buildGroupReportData();
+        $groups = $data['groups'];
+        $summary = $data['summary'];
+        $unassignedStudentsCount = $data['unassignedStudentsCount'];
 
         $unsyncedStudentsCount = 0;
         $unsyncedClasses = collect();
@@ -142,6 +157,17 @@ class StudentGroupController extends Controller
             'unsyncedClasses',
             'studentsMissingKelasCount'
         ));
+    }
+
+    /**
+     * Printable F4 PDF view for student groups summary.
+     */
+    public function exportPdf()
+    {
+        $institution = Institution::where('user_id', (int) auth()->user()->getInstitutionId())->first();
+        $data = $this->buildGroupReportData();
+
+        return view('admin.student_group.export_pdf', array_merge($data, compact('institution')));
     }
 
     /**

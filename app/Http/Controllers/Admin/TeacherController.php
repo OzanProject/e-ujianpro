@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Imports\TeachersImport;
 use App\Models\ExamRoom;
 use App\Models\ExamSession;
+use App\Models\Institution;
 use App\Models\Subject;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -55,9 +56,9 @@ class TeacherController extends Controller
     }
 
     /**
-     * Display a listing of the resource.
+     * Build filtered teachers query & summary stats shared by index and exportPdf.
      */
-    public function index(Request $request)
+    protected function buildFilteredTeachersData(Request $request): array
     {
         $user = auth()->user();
         $institutionId = (int) $user->getInstitutionId();
@@ -106,6 +107,20 @@ class TeacherController extends Controller
             $query->orderByRaw('LOWER(name) ASC');
         }
 
+        return compact('query', 'stats', 'institutionId', 'user');
+    }
+
+    /**
+     * Display a listing of the resource.
+     */
+    public function index(Request $request)
+    {
+        $data = $this->buildFilteredTeachersData($request);
+        $query = $data['query'];
+        $stats = $data['stats'];
+        $user = $data['user'];
+        $institutionId = $data['institutionId'];
+
         $perPage = in_array((int) $request->input('per_page', 25), [10, 25, 50, 100], true)
             ? (int) $request->input('per_page', 25)
             : 25;
@@ -116,6 +131,19 @@ class TeacherController extends Controller
             : $this->getInstitutionSubjects($institutionId);
 
         return view('admin.teacher.index', compact('teachers', 'subjects', 'stats'));
+    }
+
+    /**
+     * Printable F4 PDF view for teachers list.
+     */
+    public function exportPdf(Request $request)
+    {
+        $data = $this->buildFilteredTeachersData($request);
+        $teachers = $data['query']->get();
+        $stats = $data['stats'];
+        $institution = Institution::where('user_id', $data['institutionId'])->first();
+
+        return view('admin.teacher.export_pdf', compact('teachers', 'stats', 'institution'));
     }
 
     /**

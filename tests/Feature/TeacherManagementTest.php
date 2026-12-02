@@ -499,4 +499,44 @@ class TeacherManagementTest extends TestCase
             ->assertSessionHas('success');
         $this->assertDatabaseMissing('users', ['id' => $op2->id]);
     }
+
+    public function test_teacher_and_operator_export_pdf_render_f4_layout_and_enforce_scope(): void
+    {
+        $teacher = User::create([
+            'name' => 'Guru PDF Satu',
+            'email' => 'gurupdf@test.sch.id',
+            'password' => Hash::make('password'),
+            'role' => 'pengajar',
+            'status' => 'active',
+            'created_by' => $this->admin->id,
+        ]);
+        $teacher->subjects()->sync([$this->subjectMath->id]);
+
+        User::create([
+            'name' => 'Guru Lembaga Lain PDF',
+            'email' => 'gurulainpdf@test.sch.id',
+            'password' => Hash::make('password'),
+            'role' => 'pengajar',
+            'status' => 'active',
+            'created_by' => $this->otherAdmin->id,
+        ]);
+
+        $teacherPdf = $this->actingAs($this->admin)->get(route('admin.teacher.export_pdf', [
+            'subject_id' => $this->subjectMath->id,
+            'print_date' => '2026-12-03',
+        ]));
+        $teacherPdf->assertStatus(200);
+        $teacherPdf->assertSee('215mm 330mm portrait', false);
+        $teacherPdf->assertSee('DAFTAR DATA GURU / PENGAJAR');
+        $teacherPdf->assertSee('SMPN A');
+        $teacherPdf->assertSee('Guru PDF Satu');
+        $teacherPdf->assertSee('Matematika');
+        $teacherPdf->assertDontSee('Guru Lembaga Lain PDF');
+
+        $operatorPdf = $this->actingAs($this->admin)->get(route('admin.operator.export_pdf'));
+        $operatorPdf->assertStatus(200);
+        $operatorPdf->assertSee('215mm 330mm portrait', false);
+        $operatorPdf->assertSee('DAFTAR DATA OPERATOR LEMBAGA');
+        $operatorPdf->assertSee('Operator SMPN A');
+    }
 }
