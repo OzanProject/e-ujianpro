@@ -83,12 +83,29 @@ class StudentGroupController extends Controller
             StudentGroup::syncFromStudentsForInstitution($institutionId);
         }
 
-        $groupsQuery = StudentGroup::withCount('students');
+        $groupsQuery = StudentGroup::withCount([
+            'students',
+            'students as male_count' => fn ($q) => $q->whereRaw("UPPER(TRIM(COALESCE(gender, ''))) = 'L'"),
+            'students as female_count' => fn ($q) => $q->whereRaw("UPPER(TRIM(COALESCE(gender, ''))) = 'P'"),
+        ]);
         if ($user->role !== 'super_admin') {
             $groupsQuery->where('created_by', $institutionId);
         }
 
         $groups = StudentGroup::sortCollection($groupsQuery->get());
+
+        $summary = [
+            'total_groups' => $groups->count(),
+            'total_male' => (int) $groups->sum('male_count'),
+            'total_female' => (int) $groups->sum('female_count'),
+            'total_students' => (int) $groups->sum('students_count'),
+        ];
+
+        $unassignedQuery = Student::withoutGlobalScope('created_by')->whereNull('student_group_id');
+        if ($user->role !== 'super_admin') {
+            $unassignedQuery->where('created_by', $institutionId);
+        }
+        $unassignedStudentsCount = $unassignedQuery->count();
 
         $unsyncedStudentsCount = 0;
         $unsyncedClasses = collect();
@@ -119,6 +136,8 @@ class StudentGroupController extends Controller
 
         return view('admin.student_group.index', compact(
             'groups',
+            'summary',
+            'unassignedStudentsCount',
             'unsyncedStudentsCount',
             'unsyncedClasses',
             'studentsMissingKelasCount'

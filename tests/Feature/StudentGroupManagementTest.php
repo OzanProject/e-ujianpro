@@ -144,6 +144,7 @@ class StudentGroupManagementTest extends TestCase
         $s1Id = DB::table('students')->insertGetId([
             'name' => 'Siswa Satu',
             'nis' => '1001',
+            'gender' => 'L',
             'password' => Hash::make('1001'),
             'kelas' => 'VII-A',
             'student_group_id' => null,
@@ -154,6 +155,7 @@ class StudentGroupManagementTest extends TestCase
         $s2Id = DB::table('students')->insertGetId([
             'name' => 'Siswa Dua',
             'nis' => '1002',
+            'gender' => 'P',
             'password' => Hash::make('1002'),
             'kelas' => 'vii-a',
             'student_group_id' => null,
@@ -164,6 +166,7 @@ class StudentGroupManagementTest extends TestCase
         DB::table('students')->insert([
             'name' => 'Siswa IPA',
             'nis' => '1004',
+            'gender' => 'P',
             'password' => Hash::make('1004'),
             'kelas' => 'IPA 1',
             'student_group_id' => null,
@@ -182,6 +185,7 @@ class StudentGroupManagementTest extends TestCase
         $s3Id = DB::table('students')->insertGetId([
             'name' => 'Siswa Tiga',
             'nis' => '1003',
+            'gender' => 'L',
             'password' => Hash::make('1003'),
             'kelas' => null,
             'student_group_id' => $existingGroupId,
@@ -193,6 +197,14 @@ class StudentGroupManagementTest extends TestCase
         $indexResponse = $this->actingAs($this->admin)->get(route('admin.student_group.index'));
         $indexResponse->assertStatus(200);
         $indexResponse->assertSeeInOrder(['VII-A', 'VIII-B', 'IPA 1']);
+        $indexResponse->assertViewHas('summary', [
+            'total_groups' => 3,
+            'total_male' => 2,
+            'total_female' => 2,
+            'total_students' => 4,
+        ]);
+        $indexResponse->assertSee('Total Keseluruhan');
+        $indexResponse->assertSee('4 Siswa');
 
         // Calling manual sync endpoint afterward cleanly reports already synced
         $syncResponse = $this->actingAs($this->admin)->post(route('admin.student_group.sync'));
