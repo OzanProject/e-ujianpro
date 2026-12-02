@@ -5,6 +5,24 @@
 
 @section('content')
 <div class="row">
+    @if(session('success'))
+        <div class="col-12">
+            <div class="alert alert-success alert-dismissible fade show shadow-sm rounded-lg mb-3" role="alert">
+                <i class="fas fa-check-circle mr-2"></i> {{ session('success') }}
+                <button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            </div>
+        </div>
+    @endif
+
+    @if(session('error'))
+        <div class="col-12">
+            <div class="alert alert-danger alert-dismissible fade show shadow-sm rounded-lg mb-3" role="alert">
+                <i class="fas fa-exclamation-triangle mr-2"></i> {{ session('error') }}
+                <button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            </div>
+        </div>
+    @endif
+
     <!-- Filter Section -->
     <div class="col-md-12 mb-4">
         <div class="card border-0 shadow-sm" style="border-radius: 16px;">
@@ -13,7 +31,7 @@
                     <div class="d-flex flex-column flex-md-row gap-3 align-items-end">
                         <div class="flex-grow-1 w-100">
                             <label class="font-weight-bold text-muted mb-2">Pilih Sesi Ujian</label>
-                            <select name="exam_session_id" class="form-control select2" required style="height: 50px;">
+                            <select name="exam_session_id" class="form-control select2" required style="height: 50px;" onchange="this.form.submit()">
                                 <option value="">-- Pilih Sesi Ujian --</option>
                                 @foreach($examSessions as $session)
                                     <option value="{{ $session->id }}" {{ request('exam_session_id') == $session->id ? 'selected' : '' }}>
@@ -33,6 +51,15 @@
             </div>
         </div>
     </div>
+
+    @if(!$selectedSession)
+        <div class="col-12">
+            <div class="alert bg-white border shadow-sm p-4" style="border-radius: 16px;">
+                <h6 class="font-weight-bold text-dark mb-1"><i class="fas fa-info-circle text-primary mr-2"></i> Panduan Rekap &amp; Reset Ujian</h6>
+                <p class="text-muted mb-0 text-sm">Pilih salah satu <strong>Sesi Ujian</strong> di atas untuk melihat rekap nilai, menghitung ulang skor, mereset hasil peserta per siswa (ikon tempat sampah), atau mereset seluruh sesi agar siswa dapat mengerjakan ulang.</p>
+            </div>
+        </div>
+    @endif
 
     @if($selectedSession)
     
@@ -130,19 +157,26 @@
                                 <tr>
                                     <td class="px-4 py-3 align-middle font-weight-bold text-muted">{{ $loop->iteration }}</td>
                                     <td class="px-4 py-3 align-middle">
+                                        @php $studentName = $attempt->student?->name ?? 'Siswa Terhapus'; @endphp
                                         <div class="d-flex align-items-center">
                                             <div class="avatar-circle mr-3 bg-light text-primary d-flex align-items-center justify-content-center rounded-circle" style="width: 40px; height: 40px; font-weight: bold;">
-                                                {{ substr($attempt->student->name, 0, 1) }}
+                                                {{ substr($studentName, 0, 1) }}
                                             </div>
                                             <div>
-                                                <div class="font-weight-bold text-dark">{{ $attempt->student->name }}</div>
-                                                <div class="small text-muted">Selesai: {{ \Carbon\Carbon::parse($attempt->end_time)->format('H:i') }}</div>
+                                                <div class="font-weight-bold text-dark">{{ $studentName }}</div>
+                                                <div class="small text-muted">
+                                                    @if($attempt->end_time)
+                                                        Selesai: {{ \Carbon\Carbon::parse($attempt->end_time)->format('H:i') }}
+                                                    @else
+                                                        Status: Berlangsung
+                                                    @endif
+                                                </div>
                                             </div>
                                         </div>
                                     </td>
-                                    <td class="px-4 py-3 align-middle">{{ $attempt->student->nis ?? '-' }}</td>
+                                    <td class="px-4 py-3 align-middle">{{ $attempt->student?->nis ?? '-' }}</td>
                                     <td class="px-4 py-3 align-middle">
-                                        <span class="badge badge-light border">{{ $attempt->student->group->name ?? '-' }}</span>
+                                        <span class="badge badge-light border">{{ $attempt->student?->group?->name ?? ($attempt->student?->kelas ?? '-') }}</span>
                                     </td>
                                     
                                     {{-- Robust Correctness Calculation --}}
@@ -187,7 +221,7 @@
                                 </tr>
                             @empty
                                 <tr>
-                                    <td colspan="8" class="text-center py-5 text-muted">Belum ada data hasil ujian.</td>
+                                    <td colspan="9" class="text-center py-5 text-muted">Belum ada data hasil ujian.</td>
                                 </tr>
                             @endforelse
                         </tbody>
@@ -206,16 +240,26 @@
         $('.select2').select2({
             theme: 'bootstrap4'
         });
-        
-        @if($selectedSession)
+
+        @if($selectedSession && $attempts->isNotEmpty())
         $('#recapTable').DataTable({
-            "responsive": true, 
-            "lengthChange": true, 
+            "responsive": true,
+            "lengthChange": true,
             "autoWidth": false,
             "pageLength": 25,
-            "order": [[ 6, "desc" ]], // Urutkan berdasarkan Nilai (Kolom ke-7, index 6) DESC
+            "order": [[ 6, "desc" ]],
             "language": {
-                "url": "//cdn.datatables.net/plug-ins/1.10.25/i18n/Indonesian.json"
+                "search": "Cari:",
+                "lengthMenu": "Tampilkan _MENU_ data",
+                "info": "Menampilkan _START_ sampai _END_ dari _TOTAL_ peserta",
+                "infoEmpty": "Tidak ada data",
+                "zeroRecords": "Tidak ada data yang cocok",
+                "paginate": {
+                    "first": "Pertama",
+                    "last": "Terakhir",
+                    "next": "Berikutnya",
+                    "previous": "Sebelumnya"
+                }
             }
         });
         @endif

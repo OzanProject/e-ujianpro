@@ -3,9 +3,14 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\ExamAnswer;
+use App\Models\ExamAttempt;
 use App\Models\ExamSession;
+use App\Models\Subject;
+use App\Services\ExamService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 class RecapController extends Controller
 {
@@ -14,24 +19,78 @@ class RecapController extends Controller
         return auth()->user()->role === 'pengajar' ? 'pengajar.recap' : 'admin.recap';
     }
 
+    protected function getAccessibleSessionsForUser($user)
+    {
+        if ($user->role === 'pengajar') {
+            return ExamSession::whereIn('subject_id', $user->subjects->pluck('id'))
+                ->with(['subject', 'examPackage'])
+                ->orderByDesc('start_time')
+                ->get();
+        }
+
+        if ($user->role === 'super_admin') {
+            return ExamSession::with(['subject', 'examPackage'])
+                ->orderByDesc('start_time')
+                ->get();
+        }
+
+        $subjects = Subject::where('created_by', $user->getInstitutionId())->pluck('id');
+
+        return ExamSession::whereIn('subject_id', $subjects)
+            ->with(['subject', 'examPackage'])
+            ->orderByDesc('start_time')
+            ->get();
+    }
+
+    protected function authorizeSessionAccess($user, ExamSession $session): void
+    {
+        if ($user->role === 'super_admin') {
+            return;
+        }
+
+        if ($user->role === 'pengajar') {
+            if (!$user->subjects()->where('subjects.id', $session->subject_id)->exists()) {
+                abort(403, 'Unauthorized access.');
+            }
+
+            return;
+        }
+
+        $institutionId = (int) $user->getInstitutionId();
+        $ownerId = (int) ($session->subject?->created_by ?? $session->created_by);
+
+        if ($ownerId !== $institutionId) {
+            abort(403, 'Unauthorized access.');
+        }
+    }
+
+    protected function reactivateAndExtendIfNeeded(ExamSession $session): array
+    {
+        $sessionUpdates = [];
+        $notes = [];
+
+        if (!$session->is_active) {
+            $sessionUpdates['is_active'] = true;
+            $notes[] = 'sesi diaktifkan kembali';
+        }
+
+        if ($session->end_time && $session->end_time < now()) {
+            $newEnd = now()->addHours(2);
+            $sessionUpdates['end_time'] = $newEnd;
+            $notes[] = 'waktu diperpanjang hingga ' . $newEnd->format('H:i, d M Y');
+        }
+
+        if (!empty($sessionUpdates)) {
+            $session->update($sessionUpdates);
+        }
+
+        return $notes;
+    }
+
     public function examResult(Request $request)
     {
         $user = Auth::user();
-        
-        // Scope Exam Sessions
-        if ($user->role === 'pengajar') {
-            $examSessions = ExamSession::whereIn('subject_id', $user->subjects->pluck('id'))
-                                ->with(['subject', 'examPackage'])
-                                ->orderByDesc('start_time')
-                                ->get();
-        } else {
-            $creatorId = in_array($user->role, ['operator', 'pengajar']) ? $user->created_by : $user->id;
-            $subjects = \App\Models\Subject::where('created_by', $creatorId)->pluck('id');
-            $examSessions = ExamSession::whereIn('subject_id', $subjects)
-                                ->with(['subject', 'examPackage'])
-                                ->orderByDesc('start_time')
-                                ->get();
-        }
+        $examSessions = $this->getAccessibleSessionsForUser($user);
 
         $selectedSession = null;
         $attempts = collect([]);
@@ -44,15 +103,18 @@ class RecapController extends Controller
             'failed' => 0
         ];
 
-        if ($request->has('exam_session_id') && $request->exam_session_id) {
-            // Verify ownership
-            $sessionCheck = $examSessions->where('id', $request->exam_session_id)->first();
-            
+        if ($request->filled('exam_session_id')) {
+            $sessionCheck = $examSessions->where('id', (int) $request->exam_session_id)->first();
+
             if ($sessionCheck) {
-                $selectedSession = ExamSession::with('examPackage')->find($request->exam_session_id);
-                
-                $attempts = $selectedSession->attempts()
-                    ->with(['student.group', 'student', 'answers.option', 'answers.question.options']) 
+                $selectedSession = ExamSession::with(['subject', 'examPackage'])->find($request->exam_session_id);
+
+                $attempts = ExamAttempt::withoutGlobalScope('created_by')
+                    ->where('exam_session_id', $selectedSession->id)
+                    ->with([
+                        'student' => fn ($q) => $q->withoutGlobalScope('created_by')->with('group'),
+                        'answers' => fn ($q) => $q->withoutGlobalScope('created_by')->with(['option', 'question.options']),
+                    ])
                     ->orderByDesc('score')
                     ->get();
 
@@ -62,7 +124,7 @@ class RecapController extends Controller
                     $summary['max_score'] = $attempts->max('score');
                     $summary['min_score'] = $attempts->min('score');
                     $kkm = $selectedSession->getEffectiveKkm();
-                    $summary['passed'] = $attempts->where('score', '>=', $kkm)->count(); 
+                    $summary['passed'] = $attempts->where('score', '>=', $kkm)->count();
                     $summary['failed'] = $attempts->where('score', '<', $kkm)->count();
                 }
             }
@@ -75,40 +137,29 @@ class RecapController extends Controller
     public function printExamResult(Request $request)
     {
         $user = Auth::user();
-        $selectedSession = ExamSession::with(['examPackage.subject', 'examPackage.subject.creator'])->find($request->exam_session_id);
+        $selectedSession = ExamSession::with(['subject', 'examPackage.subject', 'examPackage.subject.creator'])
+            ->find($request->exam_session_id);
 
         if (!$selectedSession) {
             abort(404);
         }
 
-        $hasAccess = false;
-        if ($user->role === 'pengajar') {
-             $allowedSubjectIds = $user->subjects->pluck('id')->toArray();
-             if (in_array($selectedSession->subject_id, $allowedSubjectIds)) {
-                 $hasAccess = true;
-             }
-        } else {
-             $creatorId = in_array($user->role, ['operator', 'pengajar']) ? $user->created_by : $user->id;
-             if ($selectedSession->subject->created_by == $creatorId) {
-                 $hasAccess = true;
-             }
-        }
+        $this->authorizeSessionAccess($user, $selectedSession);
 
-        if (!$hasAccess && $user->role !== 'super_admin') {
-            abort(403, 'Unauthorized access.');
-        }
-
-        $attempts = $selectedSession->attempts()
-            ->with('student.group', 'student', 'answers')
+        $attempts = ExamAttempt::withoutGlobalScope('created_by')
+            ->where('exam_session_id', $selectedSession->id)
+            ->with([
+                'student' => fn ($q) => $q->withoutGlobalScope('created_by')->with('group'),
+                'answers' => fn ($q) => $q->withoutGlobalScope('created_by'),
+            ])
             ->orderByDesc('score')
             ->get();
 
-        $subjectOwnerId = $selectedSession->subject->created_by;
+        $subjectOwnerId = $selectedSession->subject?->created_by ?? $selectedSession->created_by;
         $institution = \App\Models\Institution::where('user_id', $subjectOwnerId)->first();
 
         if (!$institution) {
-             $creatorId = in_array($user->role, ['operator', 'pengajar']) ? $user->created_by : $user->id;
-             $institution = \App\Models\Institution::where('user_id', $creatorId)->first();
+            $institution = \App\Models\Institution::where('user_id', $user->getInstitutionId())->first();
         }
 
         return view('admin.recap.print_exam_result', compact('selectedSession', 'attempts', 'institution'));
@@ -118,44 +169,25 @@ class RecapController extends Controller
     {
         $user = Auth::user();
         $session = ExamSession::with('subject')->findOrFail($exam_session_id);
+        $this->authorizeSessionAccess($user, $session);
 
-        $hasAccess = false;
-        if ($user->role === 'pengajar') {
-            $allowedSubjectIds = $user->subjects->pluck('id')->toArray();
-            $hasAccess = in_array($session->subject_id, $allowedSubjectIds);
-        } else {
-            $creatorId = in_array($user->role, ['operator', 'pengajar']) ? $user->created_by : $user->id;
-            $hasAccess = ($session->subject->created_by == $creatorId);
-        }
+        $notes = DB::transaction(function () use ($session) {
+            $attemptIds = ExamAttempt::withoutGlobalScope('created_by')
+                ->where('exam_session_id', $session->id)
+                ->pluck('id');
 
-        if (!$hasAccess && $user->role !== 'super_admin') {
-            abort(403, 'Unauthorized access.');
-        }
+            if ($attemptIds->isNotEmpty()) {
+                ExamAnswer::withoutGlobalScope('created_by')
+                    ->whereIn('exam_attempt_id', $attemptIds)
+                    ->delete();
 
-        // 1. Hapus semua jawaban dan attempt pada sesi ini
-        $attemptIds = $session->attempts()->pluck('id');
-        \App\Models\ExamAnswer::whereIn('exam_attempt_id', $attemptIds)->delete();
-        $session->attempts()->delete();
+                ExamAttempt::withoutGlobalScope('created_by')
+                    ->whereIn('id', $attemptIds)
+                    ->delete();
+            }
 
-        // 2. Pastikan sesi AKTIF agar siswa bisa mengikuti ujian lagi
-        $sessionUpdates = [];
-        $notes = [];
-
-        // Aktifkan jika nonaktif
-        if (!$session->is_active) {
-            $sessionUpdates['is_active'] = true;
-            $notes[] = 'Sesi diaktifkan kembali';
-        }
-
-        // Jika end_time sudah lewat, perpanjang ke 2 jam dari sekarang
-        if ($session->end_time < now()) {
-            $sessionUpdates['end_time'] = now()->addHours(2);
-            $notes[] = 'Waktu ujian diperpanjang hingga 2 jam ke depan (' . now()->addHours(2)->format('H:i, d M Y') . ')';
-        }
-
-        if (!empty($sessionUpdates)) {
-            $session->update($sessionUpdates);
-        }
+            return $this->reactivateAndExtendIfNeeded($session);
+        });
 
         $message = 'Semua hasil ujian pada sesi ini berhasil direset. Siswa kini dapat mengikuti ujian kembali.';
         if (!empty($notes)) {
@@ -169,74 +201,50 @@ class RecapController extends Controller
 
     public function deleteExamAttempt(Request $request, $id)
     {
-        $attempt = \App\Models\ExamAttempt::with('examSession.subject')->findOrFail($id);
+        $attempt = ExamAttempt::withoutGlobalScope('created_by')
+            ->with('examSession.subject')
+            ->findOrFail($id);
+
         $session = $attempt->examSession;
-        $user = Auth::user();
-
-        $hasAccess = false;
-        if ($user->role === 'pengajar') {
-            $allowedSubjectIds = $user->subjects->pluck('id')->toArray();
-            $hasAccess = in_array($session->subject_id, $allowedSubjectIds);
-        } else {
-            $creatorId = in_array($user->role, ['operator', 'pengajar']) ? $user->created_by : $user->id;
-            $hasAccess = ($session->subject->created_by == $creatorId);
+        if (!$session) {
+            abort(404);
         }
 
-        if (!$hasAccess && $user->role !== 'super_admin') {
-            abort(403, 'Unauthorized access.');
-        }
+        $this->authorizeSessionAccess(Auth::user(), $session);
 
-        $attempt->answers()->delete();
-        $attempt->delete();
+        $notes = DB::transaction(function () use ($attempt, $session) {
+            ExamAnswer::withoutGlobalScope('created_by')
+                ->where('exam_attempt_id', $attempt->id)
+                ->delete();
 
-        // Pastikan sesi aktif agar siswa bisa mengikuti ujian lagi
-        $sessionUpdates = [];
-        $notes = [];
+            $attempt->delete();
 
-        if (!$session->is_active) {
-            $sessionUpdates['is_active'] = true;
-            $notes[] = 'sesi diaktifkan kembali';
-        }
-
-        if ($session->end_time < now()) {
-            $sessionUpdates['end_time'] = now()->addHours(2);
-            $notes[] = 'waktu diperpanjang 2 jam ke depan';
-        }
-
-        if (!empty($sessionUpdates)) {
-            $session->update($sessionUpdates);
-        }
+            return $this->reactivateAndExtendIfNeeded($session);
+        });
 
         $message = 'Hasil ujian siswa berhasil dihapus. Siswa dapat mengikuti ujian kembali.';
         if (!empty($notes)) {
             $message .= ' Catatan: ' . implode(', ', $notes) . '.';
         }
 
-        return redirect()->back()->with('success', $message);
+        return redirect()
+            ->route($this->getBaseRoute() . '.exam_result', ['exam_session_id' => $session->id])
+            ->with('success', $message);
     }
 
     public function recalculateSessionScores(Request $request, $exam_session_id)
     {
         $user = Auth::user();
         $session = ExamSession::with('subject')->findOrFail($exam_session_id);
+        $this->authorizeSessionAccess($user, $session);
 
-        $hasAccess = false;
-        if ($user->role === 'pengajar') {
-            $allowedSubjectIds = $user->subjects->pluck('id')->toArray();
-            $hasAccess = in_array($session->subject_id, $allowedSubjectIds);
-        } else {
-            $creatorId = in_array($user->role, ['operator', 'pengajar']) ? $user->created_by : $user->id;
-            $hasAccess = ($session->subject->created_by == $creatorId);
-        }
+        $attempts = ExamAttempt::withoutGlobalScope('created_by')
+            ->where('exam_session_id', $session->id)
+            ->get();
 
-        if (!$hasAccess && $user->role !== 'super_admin') {
-            abort(403, 'Unauthorized access.');
-        }
-
-        $attempts = $session->attempts()->get();
-        $examService = new \App\Services\ExamService();
-
+        $examService = new ExamService();
         $count = 0;
+
         foreach ($attempts as $attempt) {
             $examService->gradeAttempt($attempt);
             $count++;
