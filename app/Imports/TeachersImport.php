@@ -136,7 +136,14 @@ class TeachersImport implements ToModel, WithHeadingRow
         }
 
         $cleanedName = preg_replace('/[^A-Za-z0-9]/', '', $term);
-        $baseCode = strtoupper(substr($cleanedName, 0, 6));
+        $trailingDigits = '';
+        if (preg_match('/(\d+)$/', $cleanedName, $digitMatches)) {
+            $trailingDigits = $digitMatches[1];
+            $prefixPart = substr($cleanedName, 0, -strlen($trailingDigits));
+            $baseCode = strtoupper(substr($prefixPart, 0, max(1, 6 - strlen($trailingDigits))) . $trailingDigits);
+        } else {
+            $baseCode = strtoupper(substr($cleanedName, 0, 6));
+        }
         if ($baseCode === '') {
             $baseCode = 'SUBJ';
         }

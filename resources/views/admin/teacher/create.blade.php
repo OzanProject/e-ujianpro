@@ -46,10 +46,11 @@
 
                             <div class="form-group">
                                 <label>Mata Pelajaran yang Diampu</label>
+                                <input type="text" id="subjectFilterInput" class="form-control form-control-sm mb-2" placeholder="Cari mapel atau kode (contoh: MTK-7, Kelas 9)...">
                                 @php $selectedSubjects = old('subjects', []); @endphp
-                                <div class="row">
+                                <div class="row" id="subjectCheckboxList">
                                     @forelse($subjects as $subject)
-                                        <div class="col-md-4">
+                                        <div class="col-md-4 mb-1 subject-option-item" data-search="{{ mb_strtolower($subject->code . ' ' . $subject->name) }}">
                                             <div class="custom-control custom-checkbox">
                                                 <input class="custom-control-input"
                                                        type="checkbox"
@@ -57,7 +58,9 @@
                                                        name="subjects[]"
                                                        value="{{ $subject->id }}"
                                                        {{ in_array($subject->id, $selectedSubjects) ? 'checked' : '' }}>
-                                                <label for="subject_{{ $subject->id }}" class="custom-control-label">{{ $subject->name }}</label>
+                                                <label for="subject_{{ $subject->id }}" class="custom-control-label">
+                                                    <span class="badge badge-light border mr-1">{{ $subject->code }}</span>{{ $subject->name }}
+                                                </label>
                                             </div>
                                         </div>
                                     @empty
@@ -92,4 +95,5 @@
         </div>
     </div>
 </section>
+@include('admin.partials.subject_filter_script')
 @endsection

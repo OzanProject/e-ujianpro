@@ -30,6 +30,8 @@ Route::middleware(['auth', 'role:admin_lembaga,operator,pengajar'])->group(funct
     Route::resource('exam_room', \App\Http\Controllers\Admin\ExamRoomController::class)->names('admin.exam_room');
 
     // Route Resource Mata Pelajaran
+    Route::get('subject/export-pdf', [\App\Http\Controllers\Admin\SubjectController::class, 'exportPdf'])->name('admin.subject.export_pdf');
+    Route::post('subject/bulk-destroy', [\App\Http\Controllers\Admin\SubjectController::class, 'bulkDestroy'])->name('admin.subject.bulk_destroy');
     Route::resource('subject', \App\Http\Controllers\Admin\SubjectController::class)->names('admin.subject');
 
     // Route Resource Bank Soal
