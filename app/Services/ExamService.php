@@ -47,7 +47,19 @@ class ExamService
   /**
    * Compute objective, essay, and total score breakdown without mutating DB rows.
    *
-   * @return array{objective_score: float, essay_score: float, total_score: float, total_questions: int}
+   * @return array{
+   *   objective_score: float,
+   *   essay_score: float,
+   *   total_score: float,
+   *   total_questions: int,
+   *   objective_questions_count: int,
+   *   objective_correct_count: int,
+   *   essay_questions_count: int,
+   *   uses_scale: bool,
+   *   per_question_weight: float,
+   *   essay_max_total: float,
+   *   essay_max_per_question: float
+   * }
    */
   public function previewAttemptBreakdown(ExamAttempt $attempt): array
   {
@@ -61,6 +73,13 @@ class ExamService
         'essay_score' => 0.0,
         'total_score' => (float) ($attempt->score ?? 0),
         'total_questions' => 0,
+        'objective_questions_count' => 0,
+        'objective_correct_count' => 0,
+        'essay_questions_count' => 0,
+        'uses_scale' => false,
+        'per_question_weight' => 0.0,
+        'essay_max_total' => 0.0,
+        'essay_max_per_question' => 0.0,
       ];
     }
 
@@ -71,7 +90,12 @@ class ExamService
       ->get();
 
     $groups = $this->calculateGroupStats($questions, $answers, false);
-    [$objectiveScore] = $this->calculateObjectiveScore($groups, $questions->count(), $session);
+    [$objectiveScore, $usesScale] = $this->calculateObjectiveScore($groups, $questions->count(), $session);
+
+    $objectiveQuestionsCount = collect($groups)->sum('total');
+    $objectiveCorrectCount = collect($groups)->sum('correct');
+    $essayQuestionsCount = $questions->where('type', 'essay')->count();
+    $totalQuestions = $questions->count();
 
     $essayScore = 0.0;
     foreach ($answers as $ans) {
@@ -81,11 +105,26 @@ class ExamService
       }
     }
 
+    $perQuestionWeight = (!$usesScale && $totalQuestions > 0) ? round(100 / $totalQuestions, 2) : 0.0;
+    $essayMaxTotal = (!$usesScale && $totalQuestions > 0)
+      ? round(($essayQuestionsCount / $totalQuestions) * 100, 2)
+      : max(0.0, round(100 - (float) $objectiveScore, 2));
+    $essayMaxPerQuestion = (!$usesScale && $totalQuestions > 0)
+      ? round(100 / $totalQuestions, 2)
+      : ($essayQuestionsCount > 0 ? round($essayMaxTotal / $essayQuestionsCount, 2) : 0.0);
+
     return [
       'objective_score' => round((float) $objectiveScore, 2),
       'essay_score' => round((float) $essayScore, 2),
       'total_score' => round((float) $objectiveScore + $essayScore, 2),
-      'total_questions' => $questions->count(),
+      'total_questions' => $totalQuestions,
+      'objective_questions_count' => $objectiveQuestionsCount,
+      'objective_correct_count' => $objectiveCorrectCount,
+      'essay_questions_count' => $essayQuestionsCount,
+      'uses_scale' => $usesScale,
+      'per_question_weight' => $perQuestionWeight,
+      'essay_max_total' => $essayMaxTotal,
+      'essay_max_per_question' => $essayMaxPerQuestion,
     ];
   }
 

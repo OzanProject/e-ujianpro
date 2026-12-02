@@ -81,20 +81,36 @@
                     <div class="card-body py-3">
                         <div class="row align-items-center">
                             <div class="col-md-7">
-                                <div class="text-sm text-muted">
-                                    <strong>{{ $attempt->examSession?->subject?->name ?? '-' }}</strong> &bull; {{ $attempt->examSession?->title ?? '-' }}
-                                    &bull; <span class="badge badge-light border text-dark">KKM: {{ number_format($kkm, 0) }}</span>
+                                <div class="text-sm text-muted d-flex flex-wrap align-items-center" style="gap: 6px;">
+                                    <span><strong>{{ $attempt->examSession?->subject?->name ?? '-' }}</strong> &bull; {{ $attempt->examSession?->title ?? '-' }}</span>
+                                    <span class="badge badge-light border text-dark">
+                                        KKM: {{ number_format($kkm, 0) }} ({{ $kkmSource }})
+                                    </span>
+                                    @if($attempt->exam_session_id)
+                                        <button type="button" class="btn btn-outline-primary btn-xs px-2 py-0" data-toggle="modal" data-target="#kkmEditModal">
+                                            <i class="fas fa-sliders-h mr-1"></i> Ubah KKM
+                                        </button>
+                                    @endif
                                 </div>
                                 <div class="mt-2 d-flex flex-wrap align-items-center" style="gap: 8px;">
                                     <span class="badge badge-info px-2 py-1" id="objective-score-display">
-                                        Skor Objektif (PG): {{ number_format($objectiveScore, 2) }}
+                                        Objektif: {{ number_format($objectiveScore, 2) }} ({{ $objectiveCorrectCount }}/{{ $objectiveQuestionsCount }} benar)
                                     </span>
                                     <span class="badge badge-warning px-2 py-1" id="live-essay-score-badge">
                                         Skor Esai: <span id="live-essay-score">{{ number_format($essayScore, 2) }}</span>
                                     </span>
+                                    @if(!$usesScale && $totalQuestions > 0)
+                                        <span class="badge badge-light border text-dark px-2 py-1">
+                                            Bobot/soal: <strong>{{ number_format($perQuestionWeight, 2) }}</strong> ({{ $totalQuestions }} soal)
+                                        </span>
+                                    @elseif($usesScale)
+                                        <span class="badge badge-light border text-dark px-2 py-1">
+                                            Skala Grup Aktif
+                                        </span>
+                                    @endif
                                     @if($essayCount > 0)
-                                        <span class="badge badge-light border text-dark px-2 py-1" title="Sisa poin yang dibutuhkan untuk mencapai skor 100">
-                                            Sisa ke 100: <strong>{{ number_format($remainingToMax, 2) }}</strong>
+                                        <span class="badge badge-light border text-dark px-2 py-1">
+                                            Maks Total Esai: <strong>{{ number_format($essayMaxTotal, 2) }}</strong>
                                         </span>
                                     @endif
                                     <span class="badge badge-danger px-2 py-1 d-none" id="over-limit-warning">
@@ -295,10 +311,24 @@
                             @if($qType === 'essay')
                                 @php
                                     $currentEssayVal = old('essay_scores.' . $question->id, $answer ? ($answer->score ?? 0) : 0);
+                                    $essayPresets = [0];
+                                    if ($essayMaxPerQuestion > 0) {
+                                        foreach ([0.25, 0.5, 0.75, 1.0] as $ratio) {
+                                            $presetVal = round($essayMaxPerQuestion * $ratio, 2);
+                                            if (!in_array($presetVal, $essayPresets, true)) {
+                                                $essayPresets[] = $presetVal;
+                                            }
+                                        }
+                                    } else {
+                                        $essayPresets = [0, 5, 10, 15, 20];
+                                    }
                                 @endphp
                                 <div class="form-group mt-3 mb-0">
                                     <label class="font-weight-bold" for="essay-input-{{ $question->id }}">
                                         Nilai / Skor Esai
+                                        @if($essayMaxPerQuestion > 0)
+                                            <span class="badge badge-light border text-dark ml-1">Bobot maks soal ini: {{ number_format($essayMaxPerQuestion, 2) }}</span>
+                                        @endif
                                         @if(!$answer)
                                             <span class="text-xs font-weight-normal text-muted ml-1">(Siswa tidak mengisi jawaban — tetap bisa dinilai jika perlu)</span>
                                         @endif
@@ -309,10 +339,15 @@
                                             class="form-control essay-score-input" style="max-width: 140px;"
                                             value="{{ $currentEssayVal }}">
                                         <div class="btn-group btn-group-sm" role="group" aria-label="Preset Nilai">
-                                            @foreach([0, 5, 10, 15, 20, 25] as $preset)
+                                            @foreach($essayPresets as $preset)
+                                                @php
+                                                    $presetLabel = fmod((float) $preset, 1.0) == 0.0
+                                                        ? number_format($preset, 0)
+                                                        : rtrim(rtrim(number_format($preset, 2), '0'), '.');
+                                                @endphp
                                                 <button type="button" class="btn btn-outline-secondary preset-score-btn"
                                                     data-target="essay-input-{{ $question->id }}" data-score="{{ $preset }}">
-                                                    {{ $preset }}
+                                                    {{ $presetLabel }}
                                                 </button>
                                             @endforeach
                                         </div>
@@ -366,6 +401,39 @@
             </form>
         </div>
     </div>
+
+    @if($attempt->exam_session_id)
+        <div class="modal fade" id="kkmEditModal" tabindex="-1" role="dialog" aria-labelledby="kkmEditModalLabel" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered modal-sm" role="document">
+                <div class="modal-content">
+                    <form action="{{ route($baseRoute . '.update_kkm', $attempt->exam_session_id) }}" method="POST">
+                        @csrf
+                        @method('PUT')
+                        <input type="hidden" name="redirect_attempt_id" value="{{ $attempt->id }}">
+                        <div class="modal-header">
+                            <h6 class="modal-title font-weight-bold" id="kkmEditModalLabel">Atur KKM Sesi Ini</h6>
+                            <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+                        </div>
+                        <div class="modal-body">
+                            <div class="form-group mb-0">
+                                <label class="text-sm font-weight-bold">Nilai KKM (0 - 100)</label>
+                                <input type="number" name="kkm" min="0" max="100" class="form-control"
+                                    value="{{ old('kkm', $attempt->examSession?->kkm) }}"
+                                    placeholder="{{ number_format($subjectDefaultKkm, 0) }}">
+                                <small class="text-muted d-block mt-1">
+                                    Kosongkan untuk mengikuti KKM Mapel ({{ number_format($subjectDefaultKkm, 0) }}).
+                                </small>
+                            </div>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-light btn-sm" data-dismiss="modal">Batal</button>
+                            <button type="submit" class="btn btn-primary btn-sm font-weight-bold">Simpan KKM</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    @endif
 @endsection
 
 @push('scripts')

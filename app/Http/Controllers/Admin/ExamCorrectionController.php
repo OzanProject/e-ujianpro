@@ -315,8 +315,15 @@ class ExamCorrectionController extends Controller
         $objectiveScore = $breakdown['objective_score'];
         $essayScore = $breakdown['essay_score'];
         $displayTotalScore = $breakdown['total_score'];
+        $objectiveQuestionsCount = $breakdown['objective_questions_count'];
+        $objectiveCorrectCount = $breakdown['objective_correct_count'];
+        $usesScale = $breakdown['uses_scale'];
+        $perQuestionWeight = $breakdown['per_question_weight'];
+        $essayMaxTotal = $breakdown['essay_max_total'];
+        $essayMaxPerQuestion = $breakdown['essay_max_per_question'];
         $kkm = $session ? $session->getEffectiveKkm() : 75.0;
-        $remainingToMax = max(0.0, round(100 - $objectiveScore, 2));
+        $kkmSource = ($session && $session->kkm !== null) ? 'Khusus Sesi' : 'Default Mapel';
+        $subjectDefaultKkm = (float) ($session?->subject?->kkm ?? 75);
 
         $sessionAttemptIds = ExamAttempt::withoutGlobalScope('created_by')
             ->where('exam_session_id', $attempt->exam_session_id)
@@ -341,8 +348,15 @@ class ExamCorrectionController extends Controller
             'objectiveScore',
             'essayScore',
             'displayTotalScore',
+            'objectiveQuestionsCount',
+            'objectiveCorrectCount',
+            'usesScale',
+            'perQuestionWeight',
+            'essayMaxTotal',
+            'essayMaxPerQuestion',
             'kkm',
-            'remainingToMax',
+            'kkmSource',
+            'subjectDefaultKkm',
             'prevAttemptId',
             'nextAttemptId',
             'currentPosition',
@@ -474,6 +488,7 @@ class ExamCorrectionController extends Controller
 
         $validated = $request->validate([
             'kkm' => 'nullable|integer|min:0|max:100',
+            'redirect_attempt_id' => 'nullable|integer',
         ]);
 
         $session->kkm = array_key_exists('kkm', $validated) && $validated['kkm'] !== null
@@ -485,6 +500,18 @@ class ExamCorrectionController extends Controller
         $msg = $session->kkm !== null
             ? "KKM sesi ujian berhasil diperbarui menjadi {$effective}."
             : "KKM sesi dikembalikan mengikuti default mapel ({$effective}).";
+
+        if ($request->filled('redirect_attempt_id')) {
+            $redirectAttemptId = ExamAttempt::withoutGlobalScope('created_by')
+                ->where('exam_session_id', $session->id)
+                ->where('id', (int) $request->input('redirect_attempt_id'))
+                ->value('id');
+
+            if ($redirectAttemptId) {
+                return redirect()->route($this->getBaseRoute() . '.edit', $redirectAttemptId)
+                    ->with('success', $msg);
+            }
+        }
 
         return redirect()->route($this->getBaseRoute() . '.show', $session->id)
             ->with('success', $msg);

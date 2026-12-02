@@ -504,13 +504,14 @@ class ExamGradingAndProctorStopTest extends TestCase
             ->get(route('admin.correction.edit', $attempt->id));
 
         $response->assertOk()
-            ->assertSee('Skor Objektif (PG):')
-            ->assertSee('60.00')
+            ->assertSee('Objektif: 60.00 (3/4 benar)')
+            ->assertSee('Bobot maks soal ini: 20.00')
+            ->assertSee('Maks Total Esai:')
             ->assertSee('15.00')
             ->assertSee('75.00')
             ->assertSee('Pernyataan 1')
             ->assertSee('Fokus Esai Saja (1)')
-            ->assertSee('KKM: 75')
+            ->assertSee('KKM: 75 (Default Mapel)')
             ->assertSee("essay_scores[{$essayAns->question_id}]");
     }
 
@@ -655,10 +656,13 @@ class ExamGradingAndProctorStopTest extends TestCase
             ->assertSee('Siti Siswa')
             ->assertDontSee('Budi Siswa');
 
-        // Quick update KKM on correction show page (override subject default 75 -> 70)
+        // Quick update KKM from grade edit modal stays on grade page
         $this->actingAs($this->admin, 'web')
-            ->put(route('admin.correction.update_kkm', $session->id), ['kkm' => 70])
-            ->assertRedirect(route('admin.correction.show', $session->id))
+            ->put(route('admin.correction.update_kkm', $session->id), [
+                'kkm' => 70,
+                'redirect_attempt_id' => $attempt1->id,
+            ])
+            ->assertRedirect(route('admin.correction.edit', $attempt1->id))
             ->assertSessionHas('success');
 
         $this->assertEquals(70, $session->fresh()->kkm);
@@ -666,7 +670,7 @@ class ExamGradingAndProctorStopTest extends TestCase
         $this->actingAs($this->admin, 'web')
             ->get(route('admin.correction.edit', $attempt1->id))
             ->assertOk()
-            ->assertSee('KKM: 70')
+            ->assertSee('KKM: 70 (Khusus Sesi)')
             ->assertSee('Tuntas');
 
         // Empty KKM resets session override back to subject default (75)
