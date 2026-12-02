@@ -271,6 +271,16 @@ class TeacherController extends Controller
         return redirect()->back()->with('success', 'Akun guru berhasil diaktifkan kembali.');
     }
 
+    public function resetPassword(string $id)
+    {
+        $teacher = $this->findOwnedTeacher($id);
+        $teacher->update([
+            'password' => Hash::make('12345678'),
+        ]);
+
+        return redirect()->back()->with('success', "Password akun guru {$teacher->name} berhasil direset menjadi: 12345678");
+    }
+
     public function assignProctor(string $id)
     {
         $teacher = $this->findOwnedTeacher($id);

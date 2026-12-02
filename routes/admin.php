@@ -112,6 +112,7 @@ Route::middleware(['auth', 'role:admin_lembaga,operator,pengajar'])->group(funct
     Route::post('teacher/{id}/approve', [\App\Http\Controllers\Admin\TeacherController::class, 'approve'])->name('admin.teacher.approve');
     Route::post('teacher/{id}/suspend', [\App\Http\Controllers\Admin\TeacherController::class, 'suspend'])->name('admin.teacher.suspend');
     Route::post('teacher/{id}/activate', [\App\Http\Controllers\Admin\TeacherController::class, 'activate'])->name('admin.teacher.activate');
+    Route::post('teacher/{id}/reset-password', [\App\Http\Controllers\Admin\TeacherController::class, 'resetPassword'])->name('admin.teacher.reset_password');
     
     // Proctor Assignment for Teacher
     Route::get('teacher/{teacher}/assign-proctor', [\App\Http\Controllers\Admin\TeacherController::class, 'assignProctor'])->name('admin.teacher.assign_proctor');

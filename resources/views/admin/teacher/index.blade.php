@@ -161,7 +161,7 @@
                                         <th>Mata Pelajaran Diampu</th>
                                         <th class="text-center">Pengawas</th>
                                         <th class="text-center">Status</th>
-                                        <th style="width: 190px" class="text-center">Aksi</th>
+                                        <th style="width: 225px" class="text-center">Aksi</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -230,6 +230,12 @@
                                                     <a href="{{ route('admin.teacher.edit', $teacher->id) }}" class="btn btn-info btn-sm ml-1" title="Edit">
                                                         <i class="fas fa-edit"></i>
                                                     </a>
+                                                    <form action="{{ route('admin.teacher.reset_password', $teacher->id) }}" method="POST" class="ml-1 d-inline" onsubmit="return confirm('Reset password akun guru ini menjadi default 12345678?');">
+                                                        @csrf
+                                                        <button type="submit" class="btn btn-secondary btn-sm" title="Reset Password (12345678)">
+                                                            <i class="fas fa-key"></i>
+                                                        </button>
+                                                    </form>
                                                     <form action="{{ route('admin.teacher.destroy', $teacher->id) }}" method="POST" class="ml-1 d-inline" onsubmit="return confirm('Yakin ingin menghapus guru ini?');">
                                                         @csrf
                                                         @method('DELETE')

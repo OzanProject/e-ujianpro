@@ -376,4 +376,36 @@ class TeacherManagementTest extends TestCase
         ]);
         $this->assertEquals(3, $teacher->fresh()->subjects()->count());
     }
+
+    public function test_reset_password_sets_default_12345678_and_enforces_ownership(): void
+    {
+        $teacher = User::create([
+            'name' => "Syafi'i Guru",
+            'email' => 'syafii@test.sch.id',
+            'password' => Hash::make('oldpassword999'),
+            'role' => 'pengajar',
+            'status' => 'active',
+            'created_by' => $this->admin->id,
+        ]);
+
+        // Cross-institution reset blocked
+        $this->actingAs($this->otherAdmin)
+            ->post(route('admin.teacher.reset_password', $teacher->id))
+            ->assertStatus(404);
+        $this->assertTrue(Hash::check('oldpassword999', $teacher->fresh()->password));
+
+        // Own institution reset sets password to 12345678
+        $res = $this->actingAs($this->admin)
+            ->post(route('admin.teacher.reset_password', $teacher->id));
+        $res->assertRedirect();
+        $res->assertSessionHas('success');
+
+        $this->assertTrue(Hash::check('12345678', $teacher->fresh()->password));
+
+        // Ensure index renders cleanly even with apostrophe in teacher name
+        $this->actingAs($this->admin)
+            ->get(route('admin.teacher.index'))
+            ->assertStatus(200)
+            ->assertSee('Reset Password (12345678)');
+    }
 }
