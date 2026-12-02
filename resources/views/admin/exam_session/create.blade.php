@@ -14,7 +14,7 @@
                     <p class="text-muted text-sm mb-0 mt-1">Isi form di bawah untuk membuat sesi ujian baru.</p>
                 </div>
 
-                <form action="{{ route('admin.exam_session.store') }}" method="POST">
+                <form action="{{ route($baseRoute . '.store') }}" method="POST">
                     @csrf
                     <div class="card-body px-5 py-3">
                         @if(session('error'))
@@ -57,8 +57,13 @@
                                     </div>
                                     @if($examTypes->isEmpty())
                                         <small class="text-danger mt-1 d-block">
-                                            Belum ada data Jenis Ujian. <a href="{{ route('admin.exam_type.create') }}"
-                                                class="text-danger font-weight-bold" target="_blank">Buat sekarang</a>
+                                            Belum ada data Jenis Ujian.
+                                            @if(auth()->user()->role !== 'pengajar')
+                                                <a href="{{ route('admin.exam_type.create') }}"
+                                                    class="text-danger font-weight-bold" target="_blank">Buat sekarang</a>
+                                            @else
+                                                Hubungi admin sekolah untuk membuat Jenis Ujian.
+                                            @endif
                                         </small>
                                     @endif
                                 </div>
@@ -172,7 +177,7 @@
                                     <div class="form-group mb-0 mt-4 border-top pt-3">
                                         <div class="custom-control custom-switch">
                                             <input type="checkbox" class="custom-control-input" id="showScoreSwitch"
-                                                name="show_score" value="1" checked>
+                                                name="show_score" value="1" {{ old('show_score', '1') ? 'checked' : '' }}>
                                             <label class="custom-control-label font-weight-bold text-dark text-sm"
                                                 for="showScoreSwitch">Tampilkan Nilai ke Siswa</label>
                                         </div>
@@ -185,7 +190,7 @@
 
                     </div>
                     <div class="card-footer bg-white py-4 px-5 border-top d-flex justify-content-end">
-                        <a href="{{ route('admin.exam_session.index') }}"
+                        <a href="{{ route($baseRoute . '.index') }}"
                             class="btn btn-light border mr-3 font-weight-bold text-secondary rounded-pill px-4">Batal</a>
                         <button type="submit" class="btn btn-primary shadow-sm px-5 font-weight-bold rounded-pill">
                             <i class="fas fa-save mr-1"></i> Simpan Jadwal

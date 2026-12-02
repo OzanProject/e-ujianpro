@@ -64,12 +64,18 @@ class ExamSession extends Model
     {
         parent::boot();
 
+        static::creating(function ($examSession) {
+            if (empty($examSession->token)) {
+                $examSession->token = strtoupper(\Illuminate\Support\Str::random(5));
+            }
+        });
+
         static::deleting(function ($examSession) {
             // Delete related attempts (which should trigger their own delete events or be cascaded)
             foreach ($examSession->attempts as $attempt) {
                 $attempt->delete();
             }
-            
+
             // Detach proctors to clean up exam_session_proctors
             $examSession->proctors()->detach();
         });

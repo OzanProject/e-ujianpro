@@ -3,281 +3,314 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
-use App\Models\ExamSession;
-use App\Models\ExamType; // Added Import
-use App\Models\Subject;
+use App\Http\Requests\StoreExamSessionRequest;
+use App\Http\Requests\UpdateExamSessionRequest;
 use App\Models\ExamPackage;
+use App\Models\ExamRoom;
+use App\Models\ExamSession;
+use App\Models\ExamType;
+use App\Models\Subject;
+use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 class ExamSessionController extends Controller
 {
-    protected function getBaseRoute()
+    protected function getBaseRoute(): string
     {
         return auth()->user()->role === 'pengajar' ? 'pengajar.exam_session' : 'admin.exam_session';
     }
 
-    /**
-     * Display a listing of the resource.
-     */
-    public function index()
+    protected function getAccessibleSubjects()
     {
         $user = auth()->user();
 
-        // Scope by Subjects owned by this user (Admin Lembaga) or Assigned (Teacher)
         if ($user->role === 'pengajar') {
-            $subjectIds = $user->subjects->pluck('id');
-        } else {
-            // Admin/Operator: Filter by their subjects
-            $creatorId = $user->role === 'operator' ? $user->created_by : $user->id;
-            $subjectIds = Subject::where('created_by', $creatorId)->pluck('id');
+            return $user->subjects()->orderBy('name')->get();
         }
 
-        $perPage = in_array((int) request('per_page', 10), [10, 20, 50, 100])
-            ? (int) request('per_page', 10)
-            : 10;
+        return Subject::where('created_by', $user->getInstitutionId())
+            ->orderBy('name')
+            ->get();
+    }
 
-        $query = ExamSession::whereIn('subject_id', $subjectIds)
-            ->with(['subject', 'examPackage']);
+    protected function getActiveExamTypes()
+    {
+        return ExamType::where('created_by', auth()->user()->getInstitutionId())
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get();
+    }
 
-        if (request()->has('target_kelas') && request('target_kelas') !== '') {
-            $query->where('target_kelas', request('target_kelas'));
+    protected function canAccessSession(ExamSession $examSession): bool
+    {
+        $user = auth()->user();
+
+        if ($user->role === 'pengajar') {
+            return $user->subjects()->where('subjects.id', $examSession->subject_id)->exists();
         }
 
-        // Change from latest() to sorting by start_time so it is ordered sequentially (berurutan)
-        $examSessions = $query->orderBy('start_time', 'asc')
-            ->paginate($perPage)
-            ->withQueryString();
+        if ($user->role === 'super_admin') {
+            return true;
+        }
 
-        // Lazy Backfill: Generate token if missing (Only for items in current page to be efficient)
-        foreach ($examSessions as $session) {
-            if (empty($session->token)) {
-                $session->token = strtoupper(\Illuminate\Support\Str::random(5));
-                $session->save();
+        $institutionId = (int) $user->getInstitutionId();
+        $ownerId = (int) ($examSession->subject?->created_by ?? $examSession->created_by);
+
+        return $ownerId === $institutionId;
+    }
+
+    protected function authorizeSessionAccess(ExamSession $examSession): void
+    {
+        if (!$this->canAccessSession($examSession)) {
+            abort(403, 'Akses Ditolak.');
+        }
+    }
+
+    protected function validateOwnedRelations(int $subjectId, int $examTypeId, ?int $examPackageId): ?string
+    {
+        $user = auth()->user();
+        $institutionId = (int) $user->getInstitutionId();
+
+        if (!$this->getAccessibleSubjects()->contains('id', $subjectId)) {
+            return 'Akses Ditolak. Anda tidak memiliki akses ke mata pelajaran ini.';
+        }
+
+        $validType = ExamType::where('id', $examTypeId)
+            ->when($user->role !== 'super_admin', fn ($q) => $q->where('created_by', $institutionId))
+            ->exists();
+
+        if (!$validType) {
+            return 'Jenis ujian tidak valid untuk lembaga Anda.';
+        }
+
+        if ($examPackageId) {
+            $validPackage = ExamPackage::where('id', $examPackageId)
+                ->where('subject_id', $subjectId)
+                ->exists();
+
+            if (!$validPackage) {
+                return 'Paket soal yang dipilih tidak sesuai dengan mata pelajaran jadwal ini.';
             }
         }
 
+        return null;
+    }
+
+    /**
+     * Display a listing of exam sessions with filters, sorting, and per-page pagination.
+     */
+    public function index(Request $request)
+    {
+        $subjects = $this->getAccessibleSubjects();
+        $subjectIds = $subjects->pluck('id');
+
+        $query = ExamSession::query()
+            ->whereIn('subject_id', $subjectIds)
+            ->with(['subject', 'examPackage'])
+            ->withCount('attempts');
+
+        if ($request->filled('subject_id')) {
+            $query->where('subject_id', $request->subject_id);
+        }
+
+        if ($request->filled('target_kelas')) {
+            $query->where('target_kelas', $request->target_kelas);
+        }
+
+        if ($request->filled('status')) {
+            if ($request->status === 'active') {
+                $query->where('is_active', true);
+            } elseif ($request->status === 'inactive') {
+                $query->where('is_active', false);
+            }
+        }
+
+        if ($request->filled('search')) {
+            $search = trim($request->search);
+            $query->where(function ($q) use ($search) {
+                $q->where('title', 'like', "%{$search}%")
+                    ->orWhere('token', 'like', "%{$search}%")
+                    ->orWhere('description', 'like', "%{$search}%")
+                    ->orWhereHas('subject', function ($sq) use ($search) {
+                        $sq->where('name', 'like', "%{$search}%");
+                    });
+            });
+        }
+
+        $subjectNameSubquery = Subject::withoutGlobalScopes()
+            ->select('name')
+            ->whereColumn('subjects.id', 'exam_sessions.subject_id')
+            ->limit(1);
+
+        $sort = $request->get('sort', 'start_asc');
+        switch ($sort) {
+            case 'start_desc':
+                $query->orderBy('start_time', 'desc');
+                break;
+            case 'subject_asc':
+                $query->orderBy($subjectNameSubquery, 'asc')->orderBy('start_time', 'asc');
+                break;
+            case 'subject_desc':
+                $query->orderBy($subjectNameSubquery, 'desc')->orderBy('start_time', 'asc');
+                break;
+            case 'title_asc':
+                $query->orderBy('title', 'asc')->orderBy('start_time', 'asc');
+                break;
+            case 'latest':
+                $query->orderBy('created_at', 'desc')->orderBy('id', 'desc');
+                break;
+            case 'start_asc':
+            default:
+                $sort = 'start_asc';
+                $query->orderBy('start_time', 'asc');
+                break;
+        }
+
+        $perPage = in_array((int) $request->get('per_page', 10), [10, 20, 50, 100], true)
+            ? (int) $request->get('per_page', 10)
+            : 10;
+
+        $examSessions = $query->paginate($perPage)->withQueryString();
         $baseRoute = $this->getBaseRoute();
-        return view('admin.exam_session.index', compact('examSessions', 'baseRoute'));
+
+        return view('admin.exam_session.index', compact(
+            'examSessions',
+            'subjects',
+            'baseRoute',
+            'sort',
+            'perPage'
+        ));
     }
 
     public function create()
     {
-        $user = auth()->user();
-
-        if ($user->role === 'pengajar') {
-            $subjects = $user->subjects;
-            // For teachers, we look for exam types of the person who created this teacher
-            $examTypes = ExamType::where('created_by', $user->created_by)->where('is_active', true)->get();
-        } else {
-            $creatorId = $user->role === 'operator' ? $user->created_by : $user->id;
-            $subjects = Subject::where('created_by', $creatorId)->get();
-            $examTypes = ExamType::where('created_by', $creatorId)->where('is_active', true)->get();
-        }
-
-        // Get Packages suitable for these subjects
-        $packages = ExamPackage::whereIn('subject_id', $subjects->pluck('id'))->get();
-
+        $subjects = $this->getAccessibleSubjects();
+        $examTypes = $this->getActiveExamTypes();
+        $packages = ExamPackage::whereIn('subject_id', $subjects->pluck('id'))
+            ->orderBy('name')
+            ->get();
         $baseRoute = $this->getBaseRoute();
+
         return view('admin.exam_session.create', compact('subjects', 'packages', 'examTypes', 'baseRoute'));
     }
 
-    public function store(Request $request)
+    public function store(StoreExamSessionRequest $request)
     {
-        $request->validate([
-            'exam_type_id' => 'required|exists:exam_types,id',
-            'subject_id' => 'required|exists:subjects,id',
-            'exam_package_id' => 'nullable|exists:exam_packages,id',
-            'start_time' => 'required|date',
-            'end_time' => 'required|date|after:start_time',
-            'duration' => 'required|integer|min:1',
-            'description' => 'nullable|string',
-            'target_kelas' => 'nullable|string',
-        ], [
-            'end_time.after' => 'Waktu Selesai harus setelah Waktu Mulai.',
-            'start_time.required' => 'Waktu Mulai wajib diisi.',
-            'end_time.required' => 'Waktu Selesai wajib diisi.',
-        ]);
-
-        // Security Check
-        $user = auth()->user();
-        if ($user->role === 'pengajar' && !$user->subjects->contains($request->subject_id)) {
-            return back()->withInput()->with('error', 'Akses Ditolak. Anda tidak mengampu mata pelajaran ini.');
+        $packageId = $request->filled('exam_package_id') ? (int) $request->exam_package_id : null;
+        if ($error = $this->validateOwnedRelations((int) $request->subject_id, (int) $request->exam_type_id, $packageId)) {
+            return back()->withInput()->with('error', $error);
         }
 
-        try {
-            $data = $request->all();
+        $examType = ExamType::findOrFail($request->exam_type_id);
+        $data = $request->validated();
+        $data['title'] = $examType->name;
+        $data['is_active'] = $request->has('is_active') ? $request->boolean('is_active') : true;
+        $data['show_score'] = $request->boolean('show_score');
+        $data['token'] = strtoupper(Str::random(5));
+        $data['created_by'] = auth()->user()->getInstitutionId();
 
-            // Get Title from Exam Type
-            $examType = ExamType::find($request->exam_type_id);
-            $data['title'] = $examType->name; 
+        ExamSession::create($data);
 
-            // Generate a 5-character uppercase random token
-            $data['token'] = strtoupper(\Illuminate\Support\Str::random(5));
-            $data['created_by'] = $user->id;
-
-            ExamSession::create($data);
-
-            return redirect()->route($this->getBaseRoute() . '.index')->with('success', 'Jadwal ujian berhasil ditambahkan.');
-        } catch (\Exception $e) {
-            return back()->with('error', 'Gagal menyimpan jadwal: ' . $e->getMessage())->withInput();
-        }
+        return redirect()->route($this->getBaseRoute() . '.index')
+            ->with('success', 'Jadwal ujian berhasil ditambahkan.');
     }
 
-    public function edit(string $id)
+    public function edit(ExamSession $examSession)
     {
-        $examSession = ExamSession::findOrFail($id);
-        $user = auth()->user();
+        $this->authorizeSessionAccess($examSession);
 
-        // Security Check
-        $isOwner = false;
-        if ($user->role === 'pengajar') {
-            $isOwner = $user->subjects->contains($examSession->subject_id);
-            $examTypes = ExamType::where('created_by', $user->created_by)->where('is_active', true)->get();
-        } else {
-            $creatorId = $user->role === 'operator' ? $user->created_by : $user->id;
-            $subject = Subject::find($examSession->subject_id);
-            $isOwner = $subject && $subject->created_by == $creatorId;
-            $examTypes = ExamType::where('created_by', $creatorId)->where('is_active', true)->get();
-        }
-
-        if (!$isOwner) {
-            abort(403, 'Akses Ditolak.');
-        }
-
-        // Fetch subjects for dropdown
-        if ($user->role === 'pengajar') {
-            $subjects = $user->subjects;
-        } else {
-            $creatorId = $user->role === 'operator' ? $user->created_by : $user->id;
-            $subjects = Subject::where('created_by', $creatorId)->get();
-        }
-
-        $packages = ExamPackage::where('subject_id', $examSession->subject_id)->get();
-
+        $subjects = $this->getAccessibleSubjects();
+        $examTypes = $this->getActiveExamTypes();
+        $packages = ExamPackage::where('subject_id', $examSession->subject_id)
+            ->orderBy('name')
+            ->get();
         $baseRoute = $this->getBaseRoute();
+
         return view('admin.exam_session.edit', compact('examSession', 'subjects', 'packages', 'examTypes', 'baseRoute'));
     }
 
-    public function update(Request $request, string $id)
+    public function update(UpdateExamSessionRequest $request, ExamSession $examSession)
     {
-        $examSession = ExamSession::findOrFail($id);
-        $user = auth()->user();
+        $this->authorizeSessionAccess($examSession);
 
-        // Security Check
-        $isOwner = false;
-        if ($user->role === 'pengajar') {
-            $isOwner = $user->subjects->contains($examSession->subject_id);
-        } else {
-            $creatorId = $user->role === 'operator' ? $user->created_by : $user->id;
-            $subject = Subject::find($examSession->subject_id);
-            $isOwner = $subject && $subject->created_by == $creatorId;
+        // Subject is locked on edit so existing attempts and package selections stay consistent.
+        $subjectId = (int) $examSession->subject_id;
+        $packageId = $request->filled('exam_package_id') ? (int) $request->exam_package_id : null;
+
+        if ($error = $this->validateOwnedRelations($subjectId, (int) $request->exam_type_id, $packageId)) {
+            return back()->withInput()->with('error', $error);
         }
 
-        if (!$isOwner) {
-            abort(403, 'Akses Ditolak.');
-        }
+        $examType = ExamType::findOrFail($request->exam_type_id);
+        $data = $request->validated();
+        $data['subject_id'] = $subjectId;
+        $data['title'] = $examType->name;
+        $data['is_active'] = $request->boolean('is_active');
+        $data['show_score'] = $request->boolean('show_score');
 
-        $request->validate([
-            'exam_type_id' => 'required|exists:exam_types,id',
-            'subject_id' => 'required|exists:subjects,id',
-            'exam_package_id' => 'nullable|exists:exam_packages,id',
-            'start_time' => 'required|date',
-            'end_time' => 'required|date|after:start_time',
-            'duration' => 'required|integer|min:1',
-            'description' => 'nullable|string',
-            'target_kelas' => 'nullable|string',
-        ], [
-            'end_time.after' => 'Waktu Selesai harus setelah Waktu Mulai.',
-            'start_time.required' => 'Waktu Mulai wajib diisi.',
-            'end_time.required' => 'Waktu Selesai wajib diisi.',
-        ]);
+        $examSession->update($data);
 
-        if ($user->role === 'pengajar' && !$user->subjects->contains($request->subject_id)) {
-            return back()->withInput()->with('error', 'Akses Ditolak. Anda tidak mengampu mata pelajaran ini.');
-        }
-
-        try {
-            $data = $request->except(['_token', '_method', 'is_active', 'show_score']);
-            $data['is_active'] = $request->has('is_active') ? 1 : 0;
-            $data['show_score'] = $request->has('show_score') ? 1 : 0; 
-
-            $examType = ExamType::find($request->exam_type_id);
-            $data['title'] = $examType->name;
-
-            $examSession->update($data);
-
-            return redirect()->route($this->getBaseRoute() . '.index')->with('success', 'Jadwal ujian berhasil diperbarui.');
-        } catch (\Exception $e) {
-            return back()->with('error', 'Gagal memperbarui jadwal: ' . $e->getMessage())->withInput();
-        }
+        return redirect()->route($this->getBaseRoute() . '.index')
+            ->with('success', 'Jadwal ujian berhasil diperbarui.');
     }
 
-    public function destroy(string $id)
+    public function destroy(ExamSession $examSession)
     {
-        $examSession = ExamSession::findOrFail($id);
-        
-        // Security Check for delete
-        $user = auth()->user();
-        if ($user->role === 'pengajar' && !$user->subjects->contains($examSession->subject_id)) {
-            abort(403, 'Akses Ditolak.');
+        $this->authorizeSessionAccess($examSession);
+
+        if ($examSession->attempts()->exists()) {
+            return redirect()->route($this->getBaseRoute() . '.index')
+                ->with('error', 'Jadwal ujian tidak dapat dihapus karena sudah memiliki riwayat/nilai peserta.');
         }
 
         $examSession->delete();
-        return redirect()->route($this->getBaseRoute() . '.index')->with('success', 'Jadwal ujian berhasil dihapus.');
+
+        return redirect()->route($this->getBaseRoute() . '.index')
+            ->with('success', 'Jadwal ujian berhasil dihapus.');
     }
 
-    public function regenerateToken(string $id)
+    public function regenerateToken(ExamSession $examSession)
     {
-        $examSession = ExamSession::findOrFail($id);
-        
-        // Security Check
-        $user = auth()->user();
-        if ($user->role === 'pengajar' && !$user->subjects->contains($examSession->subject_id)) {
-            abort(403, 'Akses Ditolak.');
-        }
+        $this->authorizeSessionAccess($examSession);
 
-        $examSession->token = strtoupper(\Illuminate\Support\Str::random(5));
+        $examSession->token = strtoupper(Str::random(5));
         $examSession->save();
 
-        return redirect()->route($this->getBaseRoute() . '.index')->with('success', 'Token ujian berhasil diperbarui.');
+        return redirect()->route($this->getBaseRoute() . '.index')
+            ->with('success', 'Token ujian berhasil diperbarui.');
     }
+
     public function bulkRegenerateToken(Request $request)
     {
         $request->validate([
             'ids' => 'required|array',
-            'ids.*' => 'exists:exam_sessions,id'
+            'ids.*' => 'integer|exists:exam_sessions,id',
         ]);
 
-        $user = auth()->user();
-        $sessions = ExamSession::whereIn('id', $request->ids)->get();
+        $sessions = ExamSession::with('subject')->whereIn('id', $request->ids)->get();
         $count = 0;
 
         foreach ($sessions as $session) {
-            // Security Check
-            $canEdit = false;
-            if ($user->role === 'pengajar') {
-                $canEdit = $user->subjects->contains($session->subject_id);
-            } else {
-                $creatorId = $user->role === 'operator' ? $user->created_by : $user->id;
-                $subject = Subject::find($session->subject_id);
-                $canEdit = $subject && $subject->created_by == $creatorId;
-            }
-
-            if ($canEdit) {
-                $session->token = strtoupper(\Illuminate\Support\Str::random(5));
+            if ($this->canAccessSession($session)) {
+                $session->token = strtoupper(Str::random(5));
                 $session->save();
                 $count++;
             }
         }
 
-        return redirect()->route($this->getBaseRoute() . '.index')->with('success', "$count token ujian berhasil diperbarui masal.");
+        return redirect()->route($this->getBaseRoute() . '.index')
+            ->with('success', "$count token ujian berhasil diperbarui masal.");
     }
+
     public function assignProctors(ExamSession $examSession)
     {
+        $this->authorizeSessionAccess($examSession);
+
         $baseRoute = $this->getBaseRoute();
         $institutionId = auth()->user()->getInstitutionId();
-        $teachers = \App\Models\User::where('role', 'pengajar')->where('created_by', $institutionId)->get();
-        $rooms = \App\Models\ExamRoom::where('created_by', $institutionId)->get();
+        $teachers = User::where('role', 'pengajar')->where('created_by', $institutionId)->orderBy('name')->get();
+        $rooms = ExamRoom::where('created_by', $institutionId)->orderBy('name')->get();
         $assignments = $examSession->proctors()->get();
 
         return view('admin.exam_session.assign_proctors', compact('examSession', 'baseRoute', 'teachers', 'rooms', 'assignments'));
@@ -285,56 +318,68 @@ class ExamSessionController extends Controller
 
     public function storeProctors(Request $request, ExamSession $examSession)
     {
+        $this->authorizeSessionAccess($examSession);
+
         $request->validate([
-            'assignments' => 'array',
-            'assignments.*.user_id' => 'required|exists:users,id',
-            'assignments.*.exam_room_id' => 'required|exists:exam_rooms,id',
+            'assignments' => 'nullable|array',
+            'assignments.*.user_id' => 'required|integer|exists:users,id',
+            'assignments.*.exam_room_id' => 'required|integer|exists:exam_rooms,id',
         ]);
+
+        $institutionId = (int) auth()->user()->getInstitutionId();
+        $allowedTeacherIds = User::whereIn('role', ['pengajar', 'proctor'])
+            ->where('created_by', $institutionId)
+            ->pluck('id')
+            ->flip();
+        $allowedRoomIds = ExamRoom::where('created_by', $institutionId)
+            ->pluck('id')
+            ->flip();
 
         $examSession->proctors()->detach();
 
-        if ($request->has('assignments') && is_array($request->assignments)) {
-            foreach ($request->assignments as $assignment) {
-                $examSession->proctors()->attach($assignment['user_id'], ['exam_room_id' => $assignment['exam_room_id']]);
+        $seenPairs = [];
+        foreach ($request->input('assignments', []) as $assignment) {
+            $userId = (int) ($assignment['user_id'] ?? 0);
+            $roomId = (int) ($assignment['exam_room_id'] ?? 0);
+
+            if (!isset($allowedTeacherIds[$userId]) || !isset($allowedRoomIds[$roomId])) {
+                continue;
             }
+
+            $pairKey = $userId . '-' . $roomId;
+            if (isset($seenPairs[$pairKey])) {
+                continue;
+            }
+            $seenPairs[$pairKey] = true;
+
+            $examSession->proctors()->attach($userId, ['exam_room_id' => $roomId]);
         }
 
-        $baseRoute = $this->getBaseRoute();
-        return redirect()->route($baseRoute . '.index')->with('success', 'Pengawas berhasil ditugaskan.');
+        return redirect()->route($this->getBaseRoute() . '.index')
+            ->with('success', 'Pengawas berhasil ditugaskan.');
     }
 
-    public function duplicate(string $id)
+    public function duplicate(ExamSession $examSession)
     {
-        $examSession = ExamSession::findOrFail($id);
-        $user = auth()->user();
+        $this->authorizeSessionAccess($examSession);
 
-        // Security Check
-        $canEdit = false;
-        if ($user->role === 'pengajar') {
-            $canEdit = $user->subjects->contains($examSession->subject_id);
-        } else {
-            $creatorId = $user->role === 'operator' ? $user->created_by : $user->id;
-            $subject = Subject::find($examSession->subject_id);
-            $canEdit = $subject && $subject->created_by == $creatorId;
-        }
-
-        if (!$canEdit) {
-            abort(403, 'Akses Ditolak.');
-        }
+        $examSession->load('proctors');
 
         $newSession = $examSession->replicate();
         $newSession->title = $newSession->title . ' (Copy)';
-        $newSession->token = strtoupper(\Illuminate\Support\Str::random(5));
+        $newSession->token = strtoupper(Str::random(5));
+        $newSession->created_by = auth()->user()->getInstitutionId();
         $newSession->save();
 
-        // Copy proctors
-        if ($examSession->proctors()->exists()) {
+        if ($examSession->proctors->isNotEmpty()) {
+            $proctorAttachments = [];
             foreach ($examSession->proctors as $proctor) {
-                $newSession->proctors()->attach($proctor->id, ['exam_room_id' => $proctor->pivot->exam_room_id]);
+                $proctorAttachments[$proctor->id] = ['exam_room_id' => $proctor->pivot->exam_room_id];
             }
+            $newSession->proctors()->attach($proctorAttachments);
         }
 
-        return redirect()->route($this->getBaseRoute() . '.index')->with('success', 'Jadwal ujian berhasil diduplikasi. Silakan edit target kelas atau informasi lainnya pada jadwal baru ini.');
+        return redirect()->route($this->getBaseRoute() . '.index')
+            ->with('success', 'Jadwal ujian berhasil diduplikasi. Silakan edit target kelas atau informasi lainnya pada jadwal baru ini.');
     }
 }
-

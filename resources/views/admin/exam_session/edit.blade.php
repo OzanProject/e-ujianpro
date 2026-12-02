@@ -13,7 +13,7 @@
                     <p class="text-muted text-sm mb-0 mt-1">Perbarui informasi jadwal ujian dan pengaturan waktu.</p>
                 </div>
 
-                <form action="{{ route('admin.exam_session.update', $examSession->id) }}" method="POST">
+                <form action="{{ route($baseRoute . '.update', $examSession->id) }}" method="POST">
                     @csrf
                     @method('PUT')
                     <div class="card-body px-5 py-3">
@@ -40,7 +40,7 @@
                                         style="letter-spacing: 1px;">Informasi Dasar</h6>
                                     <div class="custom-control custom-control-right custom-switch">
                                         <input type="checkbox" class="custom-control-input" id="isActiveSwitch"
-                                            name="is_active" value="1" {{ $examSession->is_active ? 'checked' : '' }}>
+                                            name="is_active" value="1" {{ old('is_active', $examSession->is_active) ? 'checked' : '' }}>
                                         <label class="custom-control-label font-weight-bold text-dark text-sm"
                                             for="isActiveSwitch">Status Aktif</label>
                                     </div>
@@ -177,7 +177,7 @@
                                     <div class="form-group mb-0 mt-4 border-top pt-3">
                                         <div class="custom-control custom-switch">
                                             <input type="checkbox" class="custom-control-input" id="showScoreSwitch"
-                                                name="show_score" value="1" {{ $examSession->show_score ? 'checked' : '' }}>
+                                                name="show_score" value="1" {{ old('show_score', $examSession->show_score) ? 'checked' : '' }}>
                                             <label class="custom-control-label font-weight-bold text-dark text-sm"
                                                 for="showScoreSwitch">Tampilkan Nilai ke Siswa</label>
                                         </div>
@@ -190,7 +190,7 @@
 
                     </div>
                     <div class="card-footer bg-white py-4 px-5 border-top d-flex justify-content-end">
-                        <a href="{{ route('admin.exam_session.index') }}"
+                        <a href="{{ route($baseRoute . '.index') }}"
                             class="btn btn-light border mr-3 font-weight-bold text-secondary rounded-pill px-4">Batal</a>
                         <button type="submit" class="btn btn-primary shadow-sm px-5 font-weight-bold rounded-pill">
                             <i class="fas fa-save mr-1"></i> Simpan Perubahan
