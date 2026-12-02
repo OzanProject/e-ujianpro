@@ -1,11 +1,30 @@
 @extends('layouts.admin.app')
 
 @section('title', 'Koreksi Jawaban')
-@section('page_title', 'Koreksi Jawaban: ' . $attempt->student->name)
+@section('page_title', 'Koreksi Jawaban: ' . ($attempt->student?->name ?? 'Peserta'))
 
 @section('content')
+    <div class="row mb-3">
+        <div class="col-12">
+            <a href="{{ route($baseRoute . '.show', $attempt->exam_session_id) }}" class="btn btn-default btn-sm rounded-pill px-3">
+                <i class="fas fa-arrow-left mr-1"></i> Kembali ke Daftar Peserta
+            </a>
+        </div>
+    </div>
+
     <div class="row">
         <div class="col-md-12">
+            @if($errors->any())
+                <div class="alert alert-danger alert-dismissible fade show shadow-sm rounded-lg mb-3" role="alert">
+                    <ul class="mb-0 pl-3 text-sm">
+                        @foreach($errors->all() as $error)
+                            <li>{{ $error }}</li>
+                        @endforeach
+                    </ul>
+                    <button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+                </div>
+            @endif
+
             <form action="{{ route($baseRoute . '.update', $attempt->id) }}" method="POST">
                 @csrf
                 @method('PUT')
@@ -15,15 +34,15 @@
                         <h3 class="card-title">Detail Ujian</h3>
                         <div class="card-tools">
                             Total Skor Saat Ini:
-                            <strong id="live-total-score">{{ number_format($attempt->score, 2) }}</strong>
+                            <strong id="live-total-score">{{ number_format((float) $attempt->score, 2) }}</strong>
                         </div>
                     </div>
                     <div class="card-body">
                         <dl class="row mb-0">
                             <dt class="col-sm-3">Mapel</dt>
-                            <dd class="col-sm-9">{{ $attempt->examSession->subject->name }}</dd>
+                            <dd class="col-sm-9">{{ $attempt->examSession?->subject?->name ?? '-' }}</dd>
                             <dt class="col-sm-3">Judul Ujian</dt>
-                            <dd class="col-sm-9">{{ $attempt->examSession->title }}</dd>
+                            <dd class="col-sm-9">{{ $attempt->examSession?->title ?? '-' }}</dd>
                             <dt class="col-sm-3">Skor Objektif (PG Otomatis)</dt>
                             <dd class="col-sm-9">
                                 <span class="badge badge-info px-2 py-1" id="objective-score-display">{{ number_format($objectiveScore, 2) }}</span>
@@ -161,7 +180,7 @@
                                                 </tr>
                                             </thead>
                                             <tbody>
-                                                @foreach($question->options as $opt)
+                                                @foreach($question->matchingPairs() as $opt)
                                                     @php
                                                         $chosenId = $matchAnswers[$opt->id] ?? null;
                                                         $chosenOpt = $chosenId ? $optionsById->get((int) $chosenId) : null;

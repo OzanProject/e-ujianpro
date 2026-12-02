@@ -511,6 +511,50 @@ class ExamGradingAndProctorStopTest extends TestCase
             ->assertSee("scores[{$essayAns->id}]");
     }
 
+    public function test_correction_index_and_show_enforce_ownership_and_support_filters(): void
+    {
+        ['session' => $session, 'attempt' => $attempt] = $this->createMixedSessionAndAttempt();
+
+        $otherAdmin = User::create([
+            'name' => 'Admin Sekolah Lain',
+            'email' => 'other@school.test',
+            'password' => Hash::make('password'),
+            'role' => 'admin_lembaga',
+            'status' => 'active',
+        ]);
+
+        // Index renders session with attempt count (including created_by = null attempts) and clamps invalid limit
+        $indexRes = $this->actingAs($this->admin, 'web')
+            ->get(route('admin.correction.index', ['limit' => 999999, 'search' => 'UTS']));
+        $indexRes->assertOk()
+            ->assertSee('UTS Matematika')
+            ->assertSee('1 Peserta');
+
+        // Show renders attempt with created_by = null and supports student search & status filter
+        $showRes = $this->actingAs($this->admin, 'web')
+            ->get(route('admin.correction.show', [
+                'session' => $session->id,
+                'search' => 'Budi',
+                'status' => 'in_progress',
+                'limit' => 999999,
+            ]));
+        $showRes->assertOk()
+            ->assertSee('Budi Siswa');
+
+        $this->actingAs($this->admin, 'web')
+            ->get(route('admin.correction.show', [
+                'session' => $session->id,
+                'status' => 'completed',
+            ]))
+            ->assertOk()
+            ->assertDontSee('Budi Siswa');
+
+        // Cross-tenant admin is denied access on show()
+        $this->actingAs($otherAdmin, 'web')
+            ->get(route('admin.correction.show', $session->id))
+            ->assertForbidden();
+    }
+
     public function test_admin_can_create_update_preview_and_student_can_answer_matching_question(): void
     {
         // 1. Admin creates matching question
