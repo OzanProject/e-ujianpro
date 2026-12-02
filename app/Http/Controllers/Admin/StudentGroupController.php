@@ -34,13 +34,29 @@ class StudentGroupController extends Controller
      */
     protected function attachMatchingUnlinkedStudents(StudentGroup $group, int $institutionId): int
     {
-        $normalized = mb_strtolower(trim($group->name));
+        $targetKey = StudentGroup::normalizeComparisonKey($group->name);
+        if ($targetKey === '') {
+            return 0;
+        }
+
+        $placeholderGroupIds = StudentGroup::withoutGlobalScope('created_by')
+            ->where('created_by', $institutionId)
+            ->get(['id', 'name'])
+            ->filter(fn ($g) => StudentGroup::isPlaceholderName($g->name))
+            ->pluck('id')
+            ->all();
 
         $matchingIds = Student::withoutGlobalScope('created_by')
             ->where('created_by', $institutionId)
-            ->whereNull('student_group_id')
-            ->whereNotNull('kelas')
-            ->whereRaw('LOWER(TRIM(kelas)) = ?', [$normalized])
+            ->where(function ($query) use ($placeholderGroupIds) {
+                $query->whereNull('student_group_id');
+                if (!empty($placeholderGroupIds)) {
+                    $query->orWhereIn('student_group_id', $placeholderGroupIds);
+                }
+            })
+            ->get(['id', 'kelas'])
+            ->filter(fn ($s) => !StudentGroup::isPlaceholderName($s->kelas)
+                && StudentGroup::normalizeComparisonKey($s->kelas) === $targetKey)
             ->pluck('id');
 
         if ($matchingIds->isEmpty()) {
@@ -129,6 +145,12 @@ class StudentGroupController extends Controller
             ],
         ]);
 
+        if (StudentGroup::isPlaceholderName($normalizedName)) {
+            return redirect()->back()
+                ->withInput()
+                ->withErrors(['name' => 'Nama kelompok tidak valid. Jangan gunakan tanda "-" atau teks kosong.']);
+        }
+
         // Prevent case-insensitive duplicates within the same institution
         $caseDuplicate = StudentGroup::withoutGlobalScope('created_by')
             ->where('created_by', $institutionId)
@@ -181,6 +203,11 @@ class StudentGroupController extends Controller
             'sync_student_kelas' => 'nullable|boolean',
         ]);
 
+        if (StudentGroup::isPlaceholderName($normalizedName)) {
+            return redirect()->back()
+                ->with('error', 'Gagal memperbarui: nama kelompok tidak valid.');
+        }
+
         $caseDuplicate = StudentGroup::withoutGlobalScope('created_by')
             ->where('created_by', $institutionId)
             ->where('id', '!=', $studentGroup->id)
@@ -222,14 +249,16 @@ class StudentGroupController extends Controller
         $institutionId = (int) auth()->user()->getInstitutionId();
         $result = StudentGroup::syncFromStudentsForInstitution($institutionId);
 
-        if ($result['created_groups'] === 0 && $result['linked_students'] === 0 && $result['backfilled_kelas'] === 0) {
+        if ($result['created_groups'] === 0 && $result['linked_students'] === 0 && $result['backfilled_kelas'] === 0 && $result['cleaned_placeholders'] === 0) {
             return redirect()->back()->with('info', 'Semua data kelas peserta sudah sinkron dengan kelompok.');
         }
 
-        return redirect()->back()->with(
-            'success',
-            "Sinkronisasi selesai: {$result['created_groups']} kelompok baru dibuat, {$result['linked_students']} peserta ditautkan ke kelompok, {$result['backfilled_kelas']} kolom kelas peserta dilengkapi."
-        );
+        $msg = "Sinkronisasi selesai: {$result['created_groups']} kelompok baru dibuat, {$result['linked_students']} peserta ditautkan ke kelompok, {$result['backfilled_kelas']} kolom kelas peserta dilengkapi.";
+        if ($result['cleaned_placeholders'] > 0) {
+            $msg .= " {$result['cleaned_placeholders']} kelompok kosong/tanda '-' dibersihkan.";
+        }
+
+        return redirect()->back()->with('success', $msg);
     }
 
     /**

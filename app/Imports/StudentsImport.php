@@ -89,7 +89,8 @@ class StudentsImport implements ToModel, WithHeadingRow
         $student->email = $user->email;
         $student->password = $user->password; // Keep synced
         $student->password_text = $student->password_text ?: $password_text; // Keep cleartext for cards
-        $student->kelas = isset($row['kelas']) && trim((string) $row['kelas']) !== '' ? trim((string) $row['kelas']) : $student->kelas;
+        $rawKelas = isset($row['kelas']) ? \App\Models\StudentGroup::normalizeDisplayName((string) $row['kelas']) : '';
+        $student->kelas = !\App\Models\StudentGroup::isPlaceholderName($rawKelas) ? $rawKelas : $student->kelas;
         $student->jurusan = $row['jurusan'] ?? $student->jurusan;
         $student->participant_number = isset($row['no_peserta']) ? trim($row['no_peserta']) : $student->participant_number;
         
@@ -107,33 +108,41 @@ class StudentsImport implements ToModel, WithHeadingRow
             $this->currentCount++; // Increment count because we just acquired a new student
         }
 
-        // Only update group if provided/selected, or auto-sync from kelas column
+        $rawKelompok = isset($row['kelompok_opsional']) ? (string) $row['kelompok_opsional'] : '';
+        $currentGroup = $student->student_group_id
+            ? \App\Models\StudentGroup::withoutGlobalScope('created_by')->find($student->student_group_id)
+            : null;
+        $needsGroup = !$currentGroup || \App\Models\StudentGroup::isPlaceholderName($currentGroup->name);
+
+        // Only update group if provided/selected, or auto-sync from kelas column (ignoring placeholders like "-")
         if ($this->studentGroupId) {
             $group = \App\Models\StudentGroup::withoutGlobalScope('created_by')
                 ->where('created_by', $this->institutionId)
                 ->find($this->studentGroupId);
             if ($group) {
                 $student->student_group_id = $group->id;
-                if (empty(trim((string) $student->kelas))) {
+                if (\App\Models\StudentGroup::isPlaceholderName($student->kelas)) {
                     $student->kelas = $group->name;
                 }
             }
-        } elseif (!empty($row['kelompok_opsional'])) {
+        } elseif (!\App\Models\StudentGroup::isPlaceholderName($rawKelompok)) {
             $group = \App\Models\StudentGroup::resolveOrCreateForInstitution(
-                (string) $row['kelompok_opsional'],
+                $rawKelompok,
                 $this->institutionId
             );
             $student->student_group_id = $group->id;
-            if (empty(trim((string) $student->kelas))) {
+            if (\App\Models\StudentGroup::isPlaceholderName($student->kelas)) {
                 $student->kelas = $group->name;
             }
-        } elseif (!empty(trim((string) $student->kelas)) && empty($student->student_group_id)) {
+        } elseif (!\App\Models\StudentGroup::isPlaceholderName($student->kelas) && $needsGroup) {
             $group = \App\Models\StudentGroup::resolveOrCreateForInstitution(
                 (string) $student->kelas,
                 $this->institutionId
             );
             $student->student_group_id = $group->id;
             $student->kelas = $group->name;
+        } elseif ($currentGroup && \App\Models\StudentGroup::isPlaceholderName($currentGroup->name)) {
+            $student->student_group_id = null;
         }
 
         // Handle Exam Room

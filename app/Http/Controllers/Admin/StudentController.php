@@ -129,17 +129,19 @@ class StudentController extends Controller
     protected function resolveClassAndGroup(Request $request, int $institutionId): array
     {
         $studentGroupId = $request->filled('student_group_id') ? (int) $request->input('student_group_id') : null;
-        $kelas = trim(preg_replace('/\s+/', ' ', (string) $request->input('kelas', '')));
+        $kelas = StudentGroup::normalizeDisplayName((string) $request->input('kelas', ''));
+        $hasValidKelas = !StudentGroup::isPlaceholderName($kelas);
 
         if ($studentGroupId) {
             $group = StudentGroup::withoutGlobalScope('created_by')
                 ->where('created_by', $institutionId)
                 ->find($studentGroupId);
 
-            if ($group && $kelas === '') {
+            if ($group && !$hasValidKelas) {
                 $kelas = $group->name;
+                $hasValidKelas = true;
             }
-        } elseif ($kelas !== '') {
+        } elseif ($hasValidKelas) {
             $group = StudentGroup::resolveOrCreateForInstitution($kelas, $institutionId);
             $studentGroupId = $group->id;
             $kelas = $group->name;
@@ -147,7 +149,7 @@ class StudentController extends Controller
 
         return [
             'student_group_id' => $studentGroupId,
-            'kelas' => $kelas !== '' ? $kelas : null,
+            'kelas' => $hasValidKelas ? $kelas : null,
         ];
     }
 

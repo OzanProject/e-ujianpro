@@ -417,5 +417,90 @@ class StudentGroupManagementTest extends TestCase
         $this->assertEquals($this->admin->id, $importedModel->created_by);
         $this->assertEquals($group9b->id, $importedModel->student_group_id);
         $this->assertEquals('IX-B', $importedModel->kelas);
+
+        // 4. StudentsImport ignores placeholder "-" in kelompok_opsional and links real kelas instead
+        $importerPlaceholder = new StudentsImport(null);
+        $importedWithDash = $importerPlaceholder->model([
+            'nama_lengkap' => 'Gita',
+            'nis' => '4004',
+            'kelas' => 'VII-C',
+            'kelompok_opsional' => '-',
+        ]);
+        $this->assertNotNull($importedWithDash);
+        $importedWithDash->save();
+        $this->assertEquals($group7c->id, $importedWithDash->student_group_id);
+        $this->assertDatabaseMissing('student_groups', ['name' => '-', 'created_by' => $this->admin->id]);
+    }
+
+    public function test_placeholder_dash_group_students_are_recovered_to_matching_real_groups_and_dash_cleaned_up(): void
+    {
+        $viiAId = DB::table('student_groups')->insertGetId([
+            'name' => 'VII-A',
+            'created_by' => $this->admin->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $ixAId = DB::table('student_groups')->insertGetId([
+            'name' => 'IX A',
+            'created_by' => $this->admin->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $dashGroupId = DB::table('student_groups')->insertGetId([
+            'name' => '-',
+            'created_by' => $this->admin->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // Student stuck in "-" with "VII A" (space instead of hyphen) should match existing "VII-A"
+        $s1Id = DB::table('students')->insertGetId([
+            'name' => 'Hana',
+            'nis' => '6001',
+            'password' => Hash::make('6001'),
+            'kelas' => 'VII A',
+            'student_group_id' => $dashGroupId,
+            'created_by' => $this->admin->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // Student stuck in "-" with "IX A" should move to "IX A"
+        $s2Id = DB::table('students')->insertGetId([
+            'name' => 'Ilham',
+            'nis' => '6002',
+            'password' => Hash::make('6002'),
+            'kelas' => 'IX A',
+            'student_group_id' => $dashGroupId,
+            'created_by' => $this->admin->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // Student stuck in "-" with placeholder kelas "-" gets detached safely
+        $s3Id = DB::table('students')->insertGetId([
+            'name' => 'Joko',
+            'nis' => '6003',
+            'password' => Hash::make('6003'),
+            'kelas' => '-',
+            'student_group_id' => $dashGroupId,
+            'created_by' => $this->admin->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $response = $this->actingAs($this->admin)->get(route('admin.student_group.index'));
+        $response->assertStatus(200);
+
+        $this->assertEquals($viiAId, DB::table('students')->where('id', $s1Id)->value('student_group_id'));
+        $this->assertEquals('VII-A', DB::table('students')->where('id', $s1Id)->value('kelas'));
+        $this->assertEquals($ixAId, DB::table('students')->where('id', $s2Id)->value('student_group_id'));
+        $this->assertNull(DB::table('students')->where('id', $s3Id)->value('student_group_id'));
+        $this->assertNull(DB::table('students')->where('id', $s3Id)->value('kelas'));
+        $this->assertDatabaseMissing('student_groups', ['id' => $dashGroupId]);
+
+        // Creating "-" manually is also rejected
+        $badCreate = $this->actingAs($this->admin)->post(route('admin.student_group.store'), ['name' => '-']);
+        $badCreate->assertSessionHasErrors('name');
     }
 }
