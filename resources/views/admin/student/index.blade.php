@@ -218,7 +218,7 @@
                                                 <span class="badge badge-warning text-white px-2 py-1"><i class="fas fa-exclamation-circle mr-1"></i> Belum Ada</span>
                                             @endif
                                         </td>
-                                        <td>{{ $student->group->name ?? '-' }}</td>
+                                        <td>{{ $student->group->name ?? ($student->kelas ?: '-') }}</td>
                                         <td>{{ $student->kelas ?? '-' }} {{ $student->jurusan ? '/ '.$student->jurusan : '' }}</td>
                                         <td class="text-center">
                                             <form action="{{ route('admin.student.destroy', $student->id) }}" method="POST" onsubmit="return confirm('Hapus peserta ini?');">
@@ -311,6 +311,14 @@
                 <div class="form-group">
                     <label>Kelas</label>
                     <input type="text" name="kelas" class="form-control" value="{{ request('kelas') }}" placeholder="contoh: X-IPA, Kelas 1, dll">
+                </div>
+                <div class="form-group">
+                    <label>Urutan Tabel</label>
+                    <select name="sort" class="form-control">
+                        <option value="kelas_name" {{ request('sort', 'kelas_name') == 'kelas_name' ? 'selected' : '' }}>Kelas &amp; Nama (A-Z)</option>
+                        <option value="name_asc" {{ request('sort') == 'name_asc' ? 'selected' : '' }}>Nama Peserta (A-Z)</option>
+                        <option value="latest" {{ request('sort') == 'latest' ? 'selected' : '' }}>Terbaru Ditambahkan</option>
+                    </select>
                 </div>
               </div>
               <div class="modal-footer">

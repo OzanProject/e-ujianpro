@@ -18,9 +18,18 @@ class StudentController extends Controller
      */
     public function index(Request $request)
     {
+        $user = auth()->user();
+        $institutionId = (int) $user->getInstitutionId();
+
+        if ($user->role !== 'super_admin' && StudentGroup::hasUnsyncedStudentsForInstitution($institutionId)) {
+            StudentGroup::syncFromStudentsForInstitution($institutionId);
+        }
+
         // Global Scope via Multitenantable automatically filters by created_by
-        $query = Student::with(['group', 'examRoom'])
-                        ->latest();
+        $query = Student::with([
+            'group' => fn ($q) => $q->withoutGlobalScope('created_by'),
+            'examRoom',
+        ]);
 
         // Filtering
         if ($request->filled('q')) {
@@ -47,10 +56,20 @@ class StudentController extends Controller
             $query->where('kelas', $request->kelas);
         }
 
+        $sort = $request->input('sort', 'kelas_name');
+        if ($sort === 'name_asc') {
+            $query->orderByRaw('LOWER(name) ASC');
+        } elseif ($sort === 'latest') {
+            $query->latest();
+        } else {
+            $query->orderByRaw("CASE WHEN TRIM(COALESCE(kelas, '')) = '' THEN 1 ELSE 0 END ASC")
+                  ->orderByRaw('LOWER(TRIM(kelas)) ASC')
+                  ->orderByRaw('LOWER(name) ASC');
+        }
+
         $perPage = $request->input('per_page', 10);
         $students = $query->paginate($perPage)->appends(request()->query());
-        $groups = StudentGroup::all(); // Automatically scoped via Multitenantable
-        $groups = StudentGroup::sortCollection($groups);
+        $groups = StudentGroup::sortCollection(StudentGroup::all());
         $rooms = \App\Models\ExamRoom::all(); // Automatically scoped
 
         // Calculate Stats
@@ -58,31 +77,37 @@ class StudentController extends Controller
             ->groupBy('student_group_id', 'gender')
             ->get();
 
-        $groupStats = [];
+        $rawGroupStats = [];
         $totalMale = 0;
         $totalFemale = 0;
 
         foreach ($statsRaw as $stat) {
             $groupId = $stat->student_group_id ?? 0;
-            if (!isset($groupStats[$groupId])) {
-                $groupStats[$groupId] = ['L' => 0, 'P' => 0, 'name' => 'Tanpa Kelompok'];
+            if (!isset($rawGroupStats[$groupId])) {
+                $rawGroupStats[$groupId] = ['L' => 0, 'P' => 0, 'name' => 'Tanpa Kelompok'];
             }
             
             $gender = strtoupper($stat->gender ?? '');
             if ($gender == 'L') {
-                $groupStats[$groupId]['L'] = $stat->count;
+                $rawGroupStats[$groupId]['L'] += $stat->count;
                 $totalMale += $stat->count;
             } elseif ($gender == 'P') {
-                $groupStats[$groupId]['P'] = $stat->count;
+                $rawGroupStats[$groupId]['P'] += $stat->count;
                 $totalFemale += $stat->count;
             }
         }
 
-        // Map names
+        // Order stats following sorted groups (A-Z / level order), putting "Tanpa Kelompok" last
+        $groupStats = [];
         foreach ($groups as $group) {
-            if (isset($groupStats[$group->id])) {
-                $groupStats[$group->id]['name'] = $group->name;
+            if (isset($rawGroupStats[$group->id])) {
+                $rawGroupStats[$group->id]['name'] = $group->name;
+                $groupStats[$group->id] = $rawGroupStats[$group->id];
+                unset($rawGroupStats[$group->id]);
             }
+        }
+        foreach ($rawGroupStats as $id => $remainingStat) {
+            $groupStats[$id] = $remainingStat;
         }
 
         return view('admin.student.index', compact('students', 'groups', 'rooms', 'groupStats', 'totalMale', 'totalFemale'));

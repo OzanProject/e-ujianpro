@@ -14,7 +14,11 @@ class StudentsExport implements FromCollection, WithHeadings, WithMapping
     */
     public function collection()
     {
-        return Student::with('group')->get();
+        return Student::with(['group' => fn ($q) => $q->withoutGlobalScope('created_by')])
+            ->orderByRaw("CASE WHEN TRIM(COALESCE(kelas, '')) = '' THEN 1 ELSE 0 END ASC")
+            ->orderByRaw('LOWER(TRIM(kelas)) ASC')
+            ->orderByRaw('LOWER(name) ASC')
+            ->get();
     }
 
     public function headings(): array
@@ -41,7 +45,7 @@ class StudentsExport implements FromCollection, WithHeadings, WithMapping
             '', // Password masked
             $student->kelas,
             $student->jurusan,
-            $student->group->name ?? '',
+            $student->group->name ?? ($student->kelas ?? ''),
         ];
     }
 }

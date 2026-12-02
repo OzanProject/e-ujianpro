@@ -138,9 +138,9 @@ class StudentGroupManagementTest extends TestCase
         });
     }
 
-    public function test_index_detects_unsynced_student_classes_and_sync_creates_and_links_groups(): void
+    public function test_index_auto_syncs_student_classes_and_sorts_groups_alphabetically(): void
     {
-        // Two students with kelas text only (no student_group_id), plus one with different casing
+        // Students with kelas text only (no student_group_id), including different casing & Roman/letter formats
         $s1Id = DB::table('students')->insertGetId([
             'name' => 'Siswa Satu',
             'nis' => '1001',
@@ -156,6 +156,16 @@ class StudentGroupManagementTest extends TestCase
             'nis' => '1002',
             'password' => Hash::make('1002'),
             'kelas' => 'vii-a',
+            'student_group_id' => null,
+            'created_by' => $this->admin->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('students')->insert([
+            'name' => 'Siswa IPA',
+            'nis' => '1004',
+            'password' => Hash::make('1004'),
+            'kelas' => 'IPA 1',
             'student_group_id' => null,
             'created_by' => $this->admin->id,
             'created_at' => now(),
@@ -182,12 +192,12 @@ class StudentGroupManagementTest extends TestCase
 
         $indexResponse = $this->actingAs($this->admin)->get(route('admin.student_group.index'));
         $indexResponse->assertStatus(200);
-        $indexResponse->assertSee('Ditemukan Data Kelas Belum Sinkron dengan Kelompok');
-        $indexResponse->assertSee('VII-A');
+        $indexResponse->assertSeeInOrder(['VII-A', 'VIII-B', 'IPA 1']);
 
+        // Calling manual sync endpoint afterward cleanly reports already synced
         $syncResponse = $this->actingAs($this->admin)->post(route('admin.student_group.sync'));
         $syncResponse->assertRedirect();
-        $syncResponse->assertSessionHas('success');
+        $syncResponse->assertSessionHas('info');
 
         $createdGroup = StudentGroup::withoutGlobalScope('created_by')
             ->where('created_by', $this->admin->id)
@@ -202,6 +212,54 @@ class StudentGroupManagementTest extends TestCase
 
         // s3 with empty kelas should be backfilled from VIII-B
         $this->assertEquals('VIII-B', DB::table('students')->where('id', $s3Id)->value('kelas'));
+    }
+
+    public function test_student_index_auto_links_group_from_kelas_and_sorts_a_to_z(): void
+    {
+        DB::table('students')->insert([
+            [
+                'name' => 'Zaki Pratama',
+                'nis' => '5001',
+                'gender' => 'L',
+                'password' => Hash::make('5001'),
+                'kelas' => '7B',
+                'student_group_id' => null,
+                'created_by' => $this->admin->id,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+            [
+                'name' => 'Budi Santoso',
+                'nis' => '5002',
+                'gender' => 'L',
+                'password' => Hash::make('5002'),
+                'kelas' => '7A',
+                'student_group_id' => null,
+                'created_by' => $this->admin->id,
+                'created_at' => now()->addMinute(),
+                'updated_at' => now()->addMinute(),
+            ],
+            [
+                'name' => 'Ahmad Fauzi',
+                'nis' => '5003',
+                'gender' => 'L',
+                'password' => Hash::make('5003'),
+                'kelas' => '7A',
+                'student_group_id' => null,
+                'created_by' => $this->admin->id,
+                'created_at' => now()->addMinutes(2),
+                'updated_at' => now()->addMinutes(2),
+            ],
+        ]);
+
+        $response = $this->actingAs($this->admin)->get(route('admin.student.index'));
+        $response->assertStatus(200);
+        // Auto-synced groups appear in stats and table sorted A-Z (7A: Ahmad Fauzi, Budi Santoso, then 7B: Zaki Pratama)
+        $response->assertSeeInOrder(['Ahmad Fauzi', 'Budi Santoso', 'Zaki Pratama']);
+        $response->assertDontSee('Tanpa Kelompok');
+
+        $this->assertDatabaseHas('student_groups', ['name' => '7A', 'created_by' => $this->admin->id]);
+        $this->assertDatabaseHas('student_groups', ['name' => '7B', 'created_by' => $this->admin->id]);
     }
 
     public function test_store_and_update_are_unique_per_institution_and_sync_student_kelas(): void

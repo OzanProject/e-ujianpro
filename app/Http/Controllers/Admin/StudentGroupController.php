@@ -63,6 +63,10 @@ class StudentGroupController extends Controller
         $user = auth()->user();
         $institutionId = (int) $user->getInstitutionId();
 
+        if ($user->role !== 'super_admin' && StudentGroup::hasUnsyncedStudentsForInstitution($institutionId)) {
+            StudentGroup::syncFromStudentsForInstitution($institutionId);
+        }
+
         $groupsQuery = StudentGroup::withCount('students');
         if ($user->role !== 'super_admin') {
             $groupsQuery->where('created_by', $institutionId);
@@ -70,35 +74,32 @@ class StudentGroupController extends Controller
 
         $groups = StudentGroup::sortCollection($groupsQuery->get());
 
-        $unsyncedQuery = Student::withoutGlobalScope('created_by')
-            ->whereNull('student_group_id')
-            ->whereNotNull('kelas')
-            ->whereRaw("TRIM(kelas) != ''");
+        $unsyncedStudentsCount = 0;
+        $unsyncedClasses = collect();
+        $studentsMissingKelasCount = 0;
 
-        if ($user->role !== 'super_admin') {
-            $unsyncedQuery->where('created_by', $institutionId);
+        if ($user->role === 'super_admin') {
+            $unsyncedStudents = Student::withoutGlobalScope('created_by')
+                ->whereNull('student_group_id')
+                ->whereNotNull('kelas')
+                ->whereRaw("TRIM(kelas) != ''")
+                ->get(['id', 'kelas']);
+
+            $unsyncedStudentsCount = $unsyncedStudents->count();
+            $unsyncedClasses = $unsyncedStudents
+                ->pluck('kelas')
+                ->map(fn ($k) => trim(preg_replace('/\s+/', ' ', (string) $k)))
+                ->filter()
+                ->unique(fn ($k) => mb_strtolower($k))
+                ->values();
+
+            $studentsMissingKelasCount = Student::withoutGlobalScope('created_by')
+                ->whereNotNull('student_group_id')
+                ->where(function ($q) {
+                    $q->whereNull('kelas')->orWhereRaw("TRIM(kelas) = ''");
+                })
+                ->count();
         }
-
-        $unsyncedStudents = $unsyncedQuery->get(['id', 'kelas']);
-        $unsyncedStudentsCount = $unsyncedStudents->count();
-        $unsyncedClasses = $unsyncedStudents
-            ->pluck('kelas')
-            ->map(fn ($k) => trim(preg_replace('/\s+/', ' ', (string) $k)))
-            ->filter()
-            ->unique(fn ($k) => mb_strtolower($k))
-            ->values();
-
-        $missingKelasCountQuery = Student::withoutGlobalScope('created_by')
-            ->whereNotNull('student_group_id')
-            ->where(function ($q) {
-                $q->whereNull('kelas')->orWhereRaw("TRIM(kelas) = ''");
-            });
-
-        if ($user->role !== 'super_admin') {
-            $missingKelasCountQuery->where('created_by', $institutionId);
-        }
-
-        $studentsMissingKelasCount = $missingKelasCountQuery->count();
 
         return view('admin.student_group.index', compact(
             'groups',
@@ -219,65 +220,7 @@ class StudentGroupController extends Controller
     public function syncFromStudents()
     {
         $institutionId = (int) auth()->user()->getInstitutionId();
-
-        $result = DB::transaction(function () use ($institutionId) {
-            $existingIds = StudentGroup::withoutGlobalScope('created_by')
-                ->where('created_by', $institutionId)
-                ->pluck('id')
-                ->all();
-
-            $unsyncedStudents = Student::withoutGlobalScope('created_by')
-                ->where('created_by', $institutionId)
-                ->whereNull('student_group_id')
-                ->whereNotNull('kelas')
-                ->whereRaw("TRIM(kelas) != ''")
-                ->get();
-
-            $linkedCount = 0;
-            $createdGroupIds = [];
-
-            foreach ($unsyncedStudents->groupBy(fn ($s) => mb_strtolower(trim(preg_replace('/\s+/', ' ', (string) $s->kelas)))) as $studentsInClass) {
-                $displayClass = trim(preg_replace('/\s+/', ' ', (string) $studentsInClass->first()->kelas));
-                $group = StudentGroup::resolveOrCreateForInstitution($displayClass, $institutionId);
-
-                if (!in_array($group->id, $existingIds, true)) {
-                    $createdGroupIds[$group->id] = true;
-                }
-
-                $updated = Student::withoutGlobalScope('created_by')
-                    ->whereIn('id', $studentsInClass->pluck('id'))
-                    ->update([
-                        'student_group_id' => $group->id,
-                        'kelas' => $group->name,
-                    ]);
-
-                $linkedCount += $updated;
-            }
-
-            // Backfill empty kelas column for students that already have a group
-            $backfilledCount = 0;
-            $missingKelasStudents = Student::withoutGlobalScope('created_by')
-                ->where('created_by', $institutionId)
-                ->whereNotNull('student_group_id')
-                ->where(function ($q) {
-                    $q->whereNull('kelas')->orWhereRaw("TRIM(kelas) = ''");
-                })
-                ->with(['group' => fn ($q) => $q->withoutGlobalScope('created_by')])
-                ->get();
-
-            foreach ($missingKelasStudents as $student) {
-                if ($student->group) {
-                    $student->update(['kelas' => $student->group->name]);
-                    $backfilledCount++;
-                }
-            }
-
-            return [
-                'created_groups' => count($createdGroupIds),
-                'linked_students' => $linkedCount,
-                'backfilled_kelas' => $backfilledCount,
-            ];
-        });
+        $result = StudentGroup::syncFromStudentsForInstitution($institutionId);
 
         if ($result['created_groups'] === 0 && $result['linked_students'] === 0 && $result['backfilled_kelas'] === 0) {
             return redirect()->back()->with('info', 'Semua data kelas peserta sudah sinkron dengan kelompok.');
