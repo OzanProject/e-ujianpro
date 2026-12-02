@@ -7,6 +7,7 @@
 @php
     $hasActiveFilters = request()->filled('search')
         || request()->filled('status')
+        || request()->filled('essay_filter')
         || request('sort', 'latest') !== 'latest'
         || (int) request('limit', 20) !== 20;
 @endphp
@@ -30,7 +31,12 @@
             <div class="card-header bg-white py-3 border-bottom d-flex justify-content-between align-items-center flex-wrap">
                 <div>
                     <h6 class="font-weight-bold text-dark mb-0">Daftar Hasil Peserta</h6>
-                    <small class="text-muted">{{ $session->subject?->name ?? '-' }} &bull; {{ $session->examPackage?->name ?? 'Semua Paket' }}</small>
+                    <small class="text-muted">
+                        {{ $session->subject?->name ?? '-' }} &bull; {{ $session->examPackage?->name ?? 'Semua Paket' }}
+                        @if($hasEssayInSession)
+                            &bull; <span class="text-warning font-weight-bold">Mengandung Soal Esai</span>
+                        @endif
+                    </small>
                 </div>
                 <div class="card-tools">
                     <a href="{{ route($baseRoute . '.index') }}" class="btn btn-default btn-sm rounded-pill px-3">
@@ -41,18 +47,28 @@
             <div class="card-body">
                 <form action="{{ route($baseRoute . '.show', $session->id) }}" method="GET" class="mb-3">
                     <div class="row align-items-end">
-                        <div class="col-md-4 mb-2">
+                        <div class="col-md-3 mb-2">
                             <label class="text-xs font-weight-bold text-uppercase text-muted mb-1">Cari Peserta</label>
                             <input type="search" name="search" class="form-control form-control-sm" placeholder="Nama, NIS, atau kelas..." value="{{ $search ?? '' }}">
                         </div>
                         <div class="col-md-2 mb-2">
-                            <label class="text-xs font-weight-bold text-uppercase text-muted mb-1">Status</label>
+                            <label class="text-xs font-weight-bold text-uppercase text-muted mb-1">Status Ujian</label>
                             <select name="status" class="form-control form-control-sm" onchange="this.form.submit()">
                                 <option value="">Semua Status</option>
                                 <option value="completed" {{ ($status ?? '') === 'completed' ? 'selected' : '' }}>Selesai</option>
                                 <option value="in_progress" {{ ($status ?? '') === 'in_progress' ? 'selected' : '' }}>Berlangsung</option>
                             </select>
                         </div>
+                        @if($hasEssayInSession)
+                            <div class="col-md-2 mb-2">
+                                <label class="text-xs font-weight-bold text-uppercase text-muted mb-1">Koreksi Esai</label>
+                                <select name="essay_filter" class="form-control form-control-sm" onchange="this.form.submit()">
+                                    <option value="">Semua</option>
+                                    <option value="needs_grading" {{ ($essayFilter ?? '') === 'needs_grading' ? 'selected' : '' }}>Perlu Koreksi Esai</option>
+                                    <option value="graded" {{ ($essayFilter ?? '') === 'graded' ? 'selected' : '' }}>Esai Sudah Dinilai</option>
+                                </select>
+                            </div>
+                        @endif
                         <div class="col-md-2 mb-2">
                             <label class="text-xs font-weight-bold text-uppercase text-muted mb-1">Urutkan</label>
                             <select name="sort" class="form-control form-control-sm" onchange="this.form.submit()">
@@ -62,11 +78,11 @@
                                 <option value="lowest" {{ $sort === 'lowest' ? 'selected' : '' }}>Nilai Terkecil</option>
                             </select>
                         </div>
-                        <div class="col-md-2 mb-2">
-                            <label class="text-xs font-weight-bold text-uppercase text-muted mb-1">Tampilkan</label>
+                        <div class="col-md-{{ $hasEssayInSession ? '1' : '3' }} mb-2">
+                            <label class="text-xs font-weight-bold text-uppercase text-muted mb-1">Limit</label>
                             <select name="limit" class="form-control form-control-sm" onchange="this.form.submit()">
                                 @foreach([10, 20, 50, 100] as $optLimit)
-                                    <option value="{{ $optLimit }}" {{ (int) $limit === $optLimit ? 'selected' : '' }}>{{ $optLimit }} Data</option>
+                                    <option value="{{ $optLimit }}" {{ (int) $limit === $optLimit ? 'selected' : '' }}>{{ $optLimit }}</option>
                                 @endforeach
                             </select>
                         </div>
@@ -92,13 +108,21 @@
                                 <th style="width: 50px" class="text-center">#</th>
                                 <th>Nama Peserta</th>
                                 <th>Status Ujian</th>
-                                <th>Nilai Saat Ini</th>
-                                <th>Waktu Update Terakhir</th>
+                                <th>Skor (PG + Esai)</th>
+                                @if($hasEssayInSession)
+                                    <th>Status Esai</th>
+                                @endif
+                                <th>Update Terakhir</th>
                                 <th style="width: 110px" class="text-center">Aksi</th>
                             </tr>
                         </thead>
                         <tbody>
                             @forelse($attempts as $attempt)
+                                @php
+                                    $rowEssayScore = (float) ($attempt->essay_score ?? 0);
+                                    $rowObjectiveScore = max(0.0, (float) ($attempt->score ?? 0) - $rowEssayScore);
+                                    $rowEssayAnswersCount = (int) ($attempt->essay_answers_count ?? 0);
+                                @endphp
                                 <tr>
                                     <td class="text-center align-middle">{{ $loop->iteration + $attempts->firstItem() - 1 }}</td>
                                     <td class="align-middle">
@@ -113,18 +137,33 @@
                                         @endif
                                     </td>
                                     <td class="align-middle">
-                                        <span class="badge badge-success" style="font-size: 14px">{{ number_format((float) $attempt->score, 2) }}</span>
+                                        <span class="badge badge-primary px-2 py-1" style="font-size: 13px">{{ number_format((float) $attempt->score, 2) }}</span>
+                                        <div class="text-xs text-muted mt-1">
+                                            PG: <strong>{{ number_format($rowObjectiveScore, 2) }}</strong> &bull;
+                                            Esai: <strong>{{ number_format($rowEssayScore, 2) }}</strong>
+                                        </div>
                                     </td>
+                                    @if($hasEssayInSession)
+                                        <td class="align-middle">
+                                            @if($rowEssayScore > 0)
+                                                <span class="badge badge-success"><i class="fas fa-check mr-1"></i> Sudah Dinilai</span>
+                                            @elseif($rowEssayAnswersCount > 0)
+                                                <span class="badge badge-warning"><i class="fas fa-clock mr-1"></i> Perlu Koreksi</span>
+                                            @else
+                                                <span class="badge badge-secondary">Esai Kosong</span>
+                                            @endif
+                                        </td>
+                                    @endif
                                     <td class="align-middle">{{ $attempt->updated_at?->format('d M Y H:i') ?? '-' }}</td>
                                     <td class="align-middle text-center">
-                                        <a href="{{ route($baseRoute . '.edit', $attempt->id) }}" class="btn btn-warning btn-sm">
+                                        <a href="{{ route($baseRoute . '.edit', $attempt->id) }}" class="btn btn-warning btn-sm font-weight-bold">
                                             <i class="fas fa-edit mr-1"></i> Koreksi
                                         </a>
                                     </td>
                                 </tr>
                             @empty
                                 <tr>
-                                    <td colspan="6" class="text-center py-4 text-muted">Belum ada peserta yang sesuai filter.</td>
+                                    <td colspan="{{ $hasEssayInSession ? 7 : 6 }}" class="text-center py-4 text-muted">Belum ada peserta yang sesuai filter.</td>
                                 </tr>
                             @endforelse
                         </tbody>

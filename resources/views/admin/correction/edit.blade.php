@@ -5,15 +5,45 @@
 
 @section('content')
     <div class="row mb-3">
-        <div class="col-12">
+        <div class="col-12 d-flex justify-content-between align-items-center flex-wrap" style="gap: 8px;">
             <a href="{{ route($baseRoute . '.show', $attempt->exam_session_id) }}" class="btn btn-default btn-sm rounded-pill px-3">
                 <i class="fas fa-arrow-left mr-1"></i> Kembali ke Daftar Peserta
             </a>
+
+            <div class="d-flex align-items-center" style="gap: 6px;">
+                <span class="badge badge-light border px-3 py-2">
+                    Peserta {{ $currentPosition }} / {{ max(1, $totalAttempts) }}
+                </span>
+                @if($prevAttemptId)
+                    <a href="{{ route($baseRoute . '.edit', $prevAttemptId) }}" class="btn btn-outline-secondary btn-sm rounded-pill px-3">
+                        <i class="fas fa-chevron-left mr-1"></i> Sebelumnya
+                    </a>
+                @endif
+                @if($nextAttemptId)
+                    <a href="{{ route($baseRoute . '.edit', $nextAttemptId) }}" class="btn btn-outline-primary btn-sm rounded-pill px-3">
+                        Berikutnya <i class="fas fa-chevron-right ml-1"></i>
+                    </a>
+                @endif
+            </div>
         </div>
     </div>
 
     <div class="row">
         <div class="col-md-12">
+            @if(session('success'))
+                <div class="alert alert-success alert-dismissible fade show shadow-sm rounded-lg mb-3" role="alert">
+                    <i class="fas fa-check-circle mr-2"></i> {{ session('success') }}
+                    <button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+                </div>
+            @endif
+
+            @if(session('error'))
+                <div class="alert alert-danger alert-dismissible fade show shadow-sm rounded-lg mb-3" role="alert">
+                    <i class="fas fa-exclamation-triangle mr-2"></i> {{ session('error') }}
+                    <button type="button" class="close" data-dismiss="alert" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+                </div>
+            @endif
+
             @if($errors->any())
                 <div class="alert alert-danger alert-dismissible fade show shadow-sm rounded-lg mb-3" role="alert">
                     <ul class="mb-0 pl-3 text-sm">
@@ -25,79 +55,122 @@
                 </div>
             @endif
 
-            <form action="{{ route($baseRoute . '.update', $attempt->id) }}" method="POST">
+            <form action="{{ route($baseRoute . '.update', $attempt->id) }}" method="POST" id="correctionForm">
                 @csrf
                 @method('PUT')
+                @if($nextAttemptId)
+                    <input type="hidden" name="next_attempt_id" value="{{ $nextAttemptId }}">
+                @endif
 
-                <div class="card">
-                    <div class="card-header bg-primary">
-                        <h3 class="card-title">Detail Ujian</h3>
+                <div class="card shadow-sm border-0 mb-3">
+                    <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center flex-wrap">
+                        <div>
+                            <h3 class="card-title mb-0 font-weight-bold">
+                                {{ $attempt->student?->name ?? 'Peserta' }}
+                                <small class="ml-2 opacity-75">({{ $attempt->student?->nis ?? '-' }} &bull; {{ $attempt->student?->kelas ?? '-' }})</small>
+                            </h3>
+                        </div>
                         <div class="card-tools">
-                            Total Skor Saat Ini:
+                            Total Skor:
                             <strong id="live-total-score">{{ number_format((float) $attempt->score, 2) }}</strong>
                         </div>
                     </div>
-                    <div class="card-body">
-                        <dl class="row mb-0">
-                            <dt class="col-sm-3">Mapel</dt>
-                            <dd class="col-sm-9">{{ $attempt->examSession?->subject?->name ?? '-' }}</dd>
-                            <dt class="col-sm-3">Judul Ujian</dt>
-                            <dd class="col-sm-9">{{ $attempt->examSession?->title ?? '-' }}</dd>
-                            <dt class="col-sm-3">Skor Objektif (PG Otomatis)</dt>
-                            <dd class="col-sm-9">
-                                <span class="badge badge-info px-2 py-1" id="objective-score-display">{{ number_format($objectiveScore, 2) }}</span>
-                                <small class="text-muted ml-2">Dihitung otomatis oleh sistem dan tidak tertimpa saat menyimpan nilai esai.</small>
-                            </dd>
-                            <dt class="col-sm-3">Skor Esai (Koreksi Guru)</dt>
-                            <dd class="col-sm-9">
-                                <span class="badge badge-warning px-2 py-1" id="live-essay-score">{{ number_format($essayScore, 2) }}</span>
-                            </dd>
-                        </dl>
+                    <div class="card-body py-3">
+                        <div class="row align-items-center">
+                            <div class="col-md-6">
+                                <div class="text-sm text-muted">
+                                    <strong>{{ $attempt->examSession?->subject?->name ?? '-' }}</strong> &bull; {{ $attempt->examSession?->title ?? '-' }}
+                                </div>
+                                <div class="mt-2 d-flex flex-wrap align-items-center" style="gap: 8px;">
+                                    <span class="badge badge-info px-2 py-1" id="objective-score-display">
+                                        Skor Objektif (PG): {{ number_format($objectiveScore, 2) }}
+                                    </span>
+                                    <span class="badge badge-warning px-2 py-1" id="live-essay-score-badge">
+                                        Skor Esai: <span id="live-essay-score">{{ number_format($essayScore, 2) }}</span>
+                                    </span>
+                                    <span class="badge badge-danger px-2 py-1 d-none" id="over-limit-warning">
+                                        <i class="fas fa-exclamation-triangle mr-1"></i> Total melebihi 100
+                                    </span>
+                                </div>
+                            </div>
+                            <div class="col-md-6 text-md-right mt-3 mt-md-0">
+                                <div class="btn-group btn-group-sm" role="group" aria-label="Filter Tampilan Soal">
+                                    @if($essayCount > 0)
+                                        <button type="button" class="btn btn-warning font-weight-bold mode-toggle-btn" data-mode="essay">
+                                            <i class="fas fa-pen-fancy mr-1"></i> Fokus Esai Saja ({{ $essayCount }})
+                                        </button>
+                                        <button type="button" class="btn btn-outline-secondary font-weight-bold mode-toggle-btn" data-mode="all">
+                                            Semua Soal ({{ count($orderedItems) }})
+                                        </button>
+                                    @else
+                                        <button type="button" class="btn btn-primary font-weight-bold mode-toggle-btn" data-mode="all">
+                                            Semua Soal ({{ count($orderedItems) }})
+                                        </button>
+                                    @endif
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
-                @foreach($attempt->answers as $index => $answer)
+                @foreach($orderedItems as $item)
                     @php
-                        $question = $answer->question;
+                        $question = $item['question'];
+                        $answer = $item['answer'];
+                        $questionNumber = $item['number'];
                         $qType = $question->type ?? 'multiple_choice';
                     @endphp
-                    <div class="card card-outline {{ $qType == 'essay' ? 'card-warning' : 'card-success' }}">
-                        <div class="card-header">
-                            <h3 class="card-title">
-                                Soal #{{ $index + 1 }}
-                                <span class="badge {{ $qType == 'essay' ? 'badge-warning' : 'badge-info' }}">
-                                    @if($qType == 'essay')
+                    <div class="card card-outline {{ $qType === 'essay' ? 'card-warning' : 'card-success' }} question-card" data-question-type="{{ $qType }}">
+                        <div class="card-header d-flex justify-content-between align-items-center">
+                            <h3 class="card-title mb-0">
+                                Soal #{{ $questionNumber }}
+                                <span class="badge {{ $qType === 'essay' ? 'badge-warning' : 'badge-info' }} ml-1">
+                                    @if($qType === 'essay')
                                         Essay
-                                    @elseif($qType == 'multiple_choice_complex')
+                                    @elseif($qType === 'multiple_choice_complex')
                                         Pilgan Kompleks
-                                    @elseif($qType == 'boolean_grid')
+                                    @elseif($qType === 'boolean_grid')
                                         Benar / Salah
-                                    @elseif($qType == 'matching')
+                                    @elseif($qType === 'matching')
                                         Menjodohkan
                                     @else
                                         Pilgan
                                     @endif
                                 </span>
                             </h3>
+                            @if($qType === 'essay' && $answer)
+                                <span class="badge {{ (float) ($answer->score ?? 0) > 0 ? 'badge-success' : 'badge-secondary' }}">
+                                    {{ (float) ($answer->score ?? 0) > 0 ? 'Sudah Dinilai' : 'Menunggu Nilai' }}
+                                </span>
+                            @endif
                         </div>
                         <div class="card-body">
-                            <p class="font-weight-bold">{!! $question->content ?? '-' !!}</p>
+                            @if($question->readingText)
+                                <div class="alert bg-light border rounded mb-3">
+                                    <div class="text-xs font-weight-bold text-uppercase text-primary mb-1">
+                                        <i class="fas fa-book-open mr-1"></i> Wacana / Stimulus
+                                    </div>
+                                    <div>{!! $question->readingText->content !!}</div>
+                                </div>
+                            @endif
+
+                            <div class="font-weight-bold mb-2">{!! $question->content ?? '-' !!}</div>
 
                             <hr>
                             <strong>Jawaban Siswa:</strong>
-                            <div class="p-2 bg-light border rounded mt-2">
-                                @if($qType == 'multiple_choice')
-                                    <div class="d-inline-block">{!! $answer->option->content ?? '(Tidak Menjawab)' !!}</div>
-                                    @if(optional($answer->option)->is_correct)
+                            <div class="p-3 bg-light border rounded mt-2">
+                                @if($qType === 'multiple_choice')
+                                    <div class="d-inline-block">{!! $answer?->option?->content ?? '(Tidak Menjawab)' !!}</div>
+                                    @if(optional($answer?->option)->is_correct)
                                         <i class="fas fa-check-circle text-success ml-2"></i> (Benar)
                                     @else
                                         <i class="fas fa-times-circle text-danger ml-2"></i> (Salah)
                                         <br><small class="text-success">Jawaban Benar:
                                             <div class="d-inline-block">{!! $question->options->where('is_correct', true)->first()->content ?? '-' !!}</div></small>
                                     @endif
-                                @elseif($qType == 'multiple_choice_complex')
+                                @elseif($qType === 'multiple_choice_complex')
                                     @php
-                                        $selectedIds = json_decode($answer->answer_text, true) ?? [];
+                                        $selectedIds = $answer && $answer->answer_text ? (json_decode($answer->answer_text, true) ?? []) : [];
                                         $selectedOptions = $question->options->whereIn('id', $selectedIds);
                                         $correctOptions = $question->options->where('is_correct', true);
                                     @endphp
@@ -105,29 +178,29 @@
                                         (Tidak Menjawab)
                                     @else
                                         <ul class="mb-2 pl-3">
-                                        @foreach($selectedOptions as $opt)
-                                            <li>
-                                                <div class="d-inline-block">{!! $opt->content !!}</div>
-                                                @if($opt->is_correct)
-                                                    <i class="fas fa-check-circle text-success ml-1" title="Benar"></i>
-                                                @else
-                                                    <i class="fas fa-times-circle text-danger ml-1" title="Salah"></i>
-                                                @endif
-                                            </li>
-                                        @endforeach
+                                            @foreach($selectedOptions as $opt)
+                                                <li>
+                                                    <div class="d-inline-block">{!! $opt->content !!}</div>
+                                                    @if($opt->is_correct)
+                                                        <i class="fas fa-check-circle text-success ml-1" title="Benar"></i>
+                                                    @else
+                                                        <i class="fas fa-times-circle text-danger ml-1" title="Salah"></i>
+                                                    @endif
+                                                </li>
+                                            @endforeach
                                         </ul>
                                     @endif
                                     <hr>
                                     <small class="text-success"><strong>Jawaban Benar:</strong>
-                                    <ul class="pl-3 mb-0">
-                                        @foreach($correctOptions as $cOpt)
-                                            <li><div class="d-inline-block">{!! $cOpt->content !!}</div></li>
-                                        @endforeach
-                                    </ul>
+                                        <ul class="pl-3 mb-0">
+                                            @foreach($correctOptions as $cOpt)
+                                                <li><div class="d-inline-block">{!! $cOpt->content !!}</div></li>
+                                            @endforeach
+                                        </ul>
                                     </small>
-                                @elseif($qType == 'boolean_grid')
+                                @elseif($qType === 'boolean_grid')
                                     @php
-                                        $gridAnswers = json_decode($answer->answer_text, true) ?? [];
+                                        $gridAnswers = $answer && $answer->answer_text ? (json_decode($answer->answer_text, true) ?? []) : [];
                                     @endphp
                                     <div class="table-responsive">
                                         <table class="table table-sm table-bordered bg-white mb-0">
@@ -165,9 +238,9 @@
                                             </tbody>
                                         </table>
                                     </div>
-                                @elseif($qType == 'matching')
+                                @elseif($qType === 'matching')
                                     @php
-                                        $matchAnswers = json_decode($answer->answer_text, true) ?? [];
+                                        $matchAnswers = $answer && $answer->answer_text ? (json_decode($answer->answer_text, true) ?? []) : [];
                                         $optionsById = $question->options->keyBy('id');
                                     @endphp
                                     <div class="table-responsive">
@@ -204,27 +277,48 @@
                                         </table>
                                     </div>
                                 @else
-                                    <p class="mb-0">{!! nl2br(e($answer->answer_text ?? '(Tidak Menjawab)')) !!}</p>
+                                    <p class="mb-0" style="font-size: 1rem; line-height: 1.6;">
+                                        {!! $answer && trim((string) $answer->answer_text) !== '' ? nl2br(e($answer->answer_text)) : '<em class="text-muted">(Tidak Menjawab)</em>' !!}
+                                    </p>
                                 @endif
                             </div>
 
-                            @if($qType == 'essay')
-                                <div class="form-group mt-3 mb-0">
-                                    <label>Nilai / Skor Esai</label>
-                                    <input type="number" step="0.01" min="0" name="scores[{{ $answer->id }}]"
-                                        class="form-control col-md-2 essay-score-input"
-                                        value="{{ $answer->score ?? 0 }}">
-                                </div>
+                            @if($qType === 'essay')
+                                @if($answer)
+                                    <div class="form-group mt-3 mb-0">
+                                        <label class="font-weight-bold">Nilai / Skor Esai</label>
+                                        <div class="d-flex flex-wrap align-items-center" style="gap: 8px;">
+                                            <input type="number" step="0.01" min="0" max="100" name="scores[{{ $answer->id }}]"
+                                                id="essay-input-{{ $answer->id }}"
+                                                class="form-control essay-score-input" style="max-width: 140px;"
+                                                value="{{ old('scores.' . $answer->id, $answer->score ?? 0) }}">
+                                            <div class="btn-group btn-group-sm" role="group" aria-label="Preset Nilai">
+                                                @foreach([0, 5, 10, 15, 20, 25] as $preset)
+                                                    <button type="button" class="btn btn-outline-secondary preset-score-btn"
+                                                        data-target="essay-input-{{ $answer->id }}" data-score="{{ $preset }}">
+                                                        {{ $preset }}
+                                                    </button>
+                                                @endforeach
+                                            </div>
+                                        </div>
+                                    </div>
+                                @else
+                                    <div class="mt-3 text-xs text-muted">
+                                        <i class="fas fa-info-circle mr-1"></i> Siswa tidak mengisi jawaban pada soal ini (Skor: 0.00).
+                                    </div>
+                                @endif
                             @else
                                 @php
-                                    $displayObjScore = ($answer->score > 0 || !$answer->is_correct)
-                                        ? (float) $answer->score
+                                    $isCorrectObj = $answer ? (bool) $answer->is_correct : false;
+                                    $rawObjScore = $answer ? (float) $answer->score : 0.0;
+                                    $displayObjScore = ($rawObjScore > 0 || !$isCorrectObj)
+                                        ? $rawObjScore
                                         : ($totalQuestions > 0 ? round(100 / $totalQuestions, 2) : 0);
                                 @endphp
                                 <div class="mt-3">
-                                    <span class="text-muted text-sm">Skor Otomatis (PG):</span>
-                                    <span class="badge {{ $answer->is_correct ? 'badge-success' : 'badge-danger' }} ml-1 px-2 py-1">
-                                        {{ number_format($displayObjScore, 2) }} ({{ $answer->is_correct ? 'Benar' : 'Salah' }})
+                                    <span class="text-muted text-sm">Skor Otomatis (Objektif):</span>
+                                    <span class="badge {{ $isCorrectObj ? 'badge-success' : 'badge-danger' }} ml-1 px-2 py-1">
+                                        {{ number_format($displayObjScore, 2) }} ({{ $isCorrectObj ? 'Benar' : 'Salah' }})
                                     </span>
                                 </div>
                             @endif
@@ -232,14 +326,29 @@
                     </div>
                 @endforeach
 
-                <div class="card">
-                    <div class="card-footer">
-                        <button type="submit" class="btn btn-primary btn-lg btn-block">Simpan Hasil Koreksi</button>
-                        <a href="{{ route($baseRoute . '.show', $attempt->exam_session_id) }}"
-                            class="btn btn-default btn-block">Batal</a>
+                <div class="card shadow-sm border-0 sticky-bottom" style="position: sticky; bottom: 12px; z-index: 1020;">
+                    <div class="card-body py-3 d-flex flex-wrap justify-content-between align-items-center" style="gap: 8px;">
+                        <div class="text-sm">
+                            <strong>Total Akhir:</strong>
+                            <span class="badge badge-primary px-2 py-1 ml-1" style="font-size: 14px;" id="sticky-total-score">
+                                {{ number_format((float) $attempt->score, 2) }}
+                            </span>
+                        </div>
+                        <div class="d-flex flex-wrap" style="gap: 8px;">
+                            <a href="{{ route($baseRoute . '.show', $attempt->exam_session_id) }}" class="btn btn-light border">
+                                Batal
+                            </a>
+                            <button type="submit" name="next_action" value="list" class="btn btn-primary font-weight-bold px-4">
+                                <i class="fas fa-save mr-1"></i> Simpan Hasil Koreksi
+                            </button>
+                            @if($nextAttemptId)
+                                <button type="submit" name="next_action" value="next" class="btn btn-success font-weight-bold px-4">
+                                    <i class="fas fa-forward mr-1"></i> Simpan &amp; Lanjut Peserta Berikutnya
+                                </button>
+                            @endif
+                        </div>
                     </div>
                 </div>
-
             </form>
         </div>
     </div>
@@ -252,6 +361,31 @@
         const essayInputs = document.querySelectorAll('.essay-score-input');
         const essayBadge = document.getElementById('live-essay-score');
         const totalBadge = document.getElementById('live-total-score');
+        const stickyTotalBadge = document.getElementById('sticky-total-score');
+        const overLimitWarning = document.getElementById('over-limit-warning');
+        const modeButtons = document.querySelectorAll('.mode-toggle-btn');
+        const questionCards = document.querySelectorAll('.question-card');
+        const defaultMode = {{ $essayCount > 0 ? "'essay'" : "'all'" }};
+
+        function setViewMode(mode) {
+            modeButtons.forEach(btn => {
+                const isActive = btn.getAttribute('data-mode') === mode;
+                if (btn.getAttribute('data-mode') === 'essay') {
+                    btn.className = isActive
+                        ? 'btn btn-warning font-weight-bold mode-toggle-btn'
+                        : 'btn btn-outline-secondary font-weight-bold mode-toggle-btn';
+                } else {
+                    btn.className = isActive
+                        ? 'btn btn-primary font-weight-bold mode-toggle-btn'
+                        : 'btn btn-outline-secondary font-weight-bold mode-toggle-btn';
+                }
+            });
+
+            questionCards.forEach(card => {
+                const isEssay = card.getAttribute('data-question-type') === 'essay';
+                card.style.display = (mode === 'all' || isEssay) ? 'block' : 'none';
+            });
+        }
 
         function refreshPreview() {
             let essayTotal = 0;
@@ -262,11 +396,33 @@
                 }
             });
 
+            const total = objectiveScore + essayTotal;
             if (essayBadge) essayBadge.textContent = essayTotal.toFixed(2);
-            if (totalBadge) totalBadge.textContent = (objectiveScore + essayTotal).toFixed(2);
+            if (totalBadge) totalBadge.textContent = total.toFixed(2);
+            if (stickyTotalBadge) stickyTotalBadge.textContent = total.toFixed(2);
+            if (overLimitWarning) {
+                overLimitWarning.classList.toggle('d-none', total <= 100.001);
+            }
         }
 
+        modeButtons.forEach(btn => {
+            btn.addEventListener('click', () => setViewMode(btn.getAttribute('data-mode')));
+        });
+
         essayInputs.forEach(input => input.addEventListener('input', refreshPreview));
+
+        document.querySelectorAll('.preset-score-btn').forEach(btn => {
+            btn.addEventListener('click', function () {
+                const target = document.getElementById(this.getAttribute('data-target'));
+                if (target) {
+                    target.value = this.getAttribute('data-score');
+                    refreshPreview();
+                }
+            });
+        });
+
+        setViewMode(defaultMode);
+        refreshPreview();
     });
 </script>
 @endpush

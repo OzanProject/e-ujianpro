@@ -503,11 +503,12 @@ class ExamGradingAndProctorStopTest extends TestCase
             ->get(route('admin.correction.edit', $attempt->id));
 
         $response->assertOk()
-            ->assertSee('Skor Objektif (PG Otomatis)')
+            ->assertSee('Skor Objektif (PG):')
             ->assertSee('60.00')
             ->assertSee('15.00')
             ->assertSee('75.00')
             ->assertSee('Pernyataan 1')
+            ->assertSee('Fokus Esai Saja (1)')
             ->assertSee("scores[{$essayAns->id}]");
     }
 
@@ -553,6 +554,77 @@ class ExamGradingAndProctorStopTest extends TestCase
         $this->actingAs($otherAdmin, 'web')
             ->get(route('admin.correction.show', $session->id))
             ->assertForbidden();
+    }
+
+    public function test_correction_essay_filter_and_save_and_next_workflow(): void
+    {
+        ['session' => $session, 'attempt' => $attempt1, 'essayAns' => $essayAns1] = $this->createMixedSessionAndAttempt();
+
+        $student2 = Student::create([
+            'name' => 'Siti Siswa',
+            'nis' => '10002',
+            'password' => Hash::make('password'),
+            'password_text' => 'password',
+            'kelas' => 'X-A',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $attempt2 = ExamAttempt::create([
+            'exam_session_id' => $session->id,
+            'student_id' => $student2->id,
+            'start_time' => now()->subMinutes(4),
+            'status' => 'completed',
+            'score' => 50,
+            'created_by' => $this->admin->id,
+        ]);
+
+        ExamAnswer::create([
+            'exam_attempt_id' => $attempt2->id,
+            'question_id' => $essayAns1->question_id,
+            'answer_text' => 'Jawaban Siti',
+            'score' => 0,
+            'created_by' => $this->admin->id,
+        ]);
+
+        // Show page flags both attempts as Perlu Koreksi initially and shows essay_filter
+        $this->actingAs($this->admin, 'web')
+            ->get(route('admin.correction.show', ['session' => $session->id, 'essay_filter' => 'needs_grading']))
+            ->assertOk()
+            ->assertSee('Budi Siswa')
+            ->assertSee('Siti Siswa')
+            ->assertSee('Perlu Koreksi');
+
+        // Edit page for attempt1 shows Peserta 1 / 2 and Save & Next button
+        $this->actingAs($this->admin, 'web')
+            ->get(route('admin.correction.edit', $attempt1->id))
+            ->assertOk()
+            ->assertSee('Peserta 1 / 2')
+            ->assertSee('Fokus Esai Saja (1)')
+            ->assertSee('Lanjut Peserta Berikutnya');
+
+        // Submitting with next_action=next saves Budi's essay score and jumps straight to Siti's edit page
+        $this->actingAs($this->admin, 'web')
+            ->put(route('admin.correction.update', $attempt1->id), [
+                'scores' => [$essayAns1->id => 25],
+                'next_action' => 'next',
+                'next_attempt_id' => $attempt2->id,
+            ])
+            ->assertRedirect(route('admin.correction.edit', $attempt2->id));
+
+        $this->assertEquals(75.0, (float) $attempt1->fresh()->score);
+
+        // essay_filter=graded now shows only Budi, while needs_grading shows only Siti
+        $this->actingAs($this->admin, 'web')
+            ->get(route('admin.correction.show', ['session' => $session->id, 'essay_filter' => 'graded']))
+            ->assertOk()
+            ->assertSee('Budi Siswa')
+            ->assertDontSee('Siti Siswa');
+
+        $this->actingAs($this->admin, 'web')
+            ->get(route('admin.correction.show', ['session' => $session->id, 'essay_filter' => 'needs_grading']))
+            ->assertOk()
+            ->assertSee('Siti Siswa')
+            ->assertDontSee('Budi Siswa');
     }
 
     public function test_admin_can_create_update_preview_and_student_can_answer_matching_question(): void

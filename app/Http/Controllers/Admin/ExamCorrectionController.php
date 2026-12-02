@@ -10,6 +10,7 @@ use App\Models\Student;
 use App\Models\Subject;
 use App\Services\ExamService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class ExamCorrectionController extends Controller
 {
@@ -57,6 +58,23 @@ class ExamCorrectionController extends Controller
         if ($subjectOwnerId !== $institutionId) {
             abort(403, 'Akses Ditolak.');
         }
+    }
+
+    protected function getSessionQuestionsOrdered(ExamSession $session)
+    {
+        if ($session->exam_package_id && $session->examPackage) {
+            return $session->examPackage->questions()
+                ->withoutGlobalScope('created_by')
+                ->with(['options', 'readingText'])
+                ->orderBy('questions.id', 'asc')
+                ->get();
+        }
+
+        return Question::withoutGlobalScope('created_by')
+            ->where('subject_id', $session->subject_id)
+            ->with(['options', 'readingText'])
+            ->orderBy('id', 'asc')
+            ->get();
     }
 
     public function index(Request $request)
@@ -145,10 +163,25 @@ class ExamCorrectionController extends Controller
         $sort = $request->input('sort', 'latest');
         $search = trim((string) $request->input('search', ''));
         $status = $request->input('status');
+        $essayFilter = $request->input('essay_filter');
+
+        $hasEssayInSession = $session->exam_package_id && $session->examPackage
+            ? $session->examPackage->questions()->withoutGlobalScope('created_by')->where('type', 'essay')->exists()
+            : Question::withoutGlobalScope('created_by')->where('subject_id', $session->subject_id)->where('type', 'essay')->exists();
 
         $query = ExamAttempt::withoutGlobalScope('created_by')
             ->where('exam_session_id', $sessionId)
-            ->with(['student' => fn ($q) => $q->withoutGlobalScope('created_by')]);
+            ->with(['student' => fn ($q) => $q->withoutGlobalScope('created_by')])
+            ->withSum([
+                'answers as essay_score' => fn ($q) => $q
+                    ->withoutGlobalScope('created_by')
+                    ->whereHas('question', fn ($qq) => $qq->withoutGlobalScope('created_by')->where('type', 'essay')),
+            ], 'score')
+            ->withCount([
+                'answers as essay_answers_count' => fn ($q) => $q
+                    ->withoutGlobalScope('created_by')
+                    ->whereHas('question', fn ($qq) => $qq->withoutGlobalScope('created_by')->where('type', 'essay')),
+            ]);
 
         if ($search !== '') {
             $query->whereHas('student', function ($sq) use ($search) {
@@ -163,6 +196,22 @@ class ExamCorrectionController extends Controller
 
         if ($status && in_array($status, ['completed', 'in_progress'], true)) {
             $query->where('status', $status);
+        }
+
+        if ($essayFilter === 'needs_grading') {
+            $query->whereHas('answers', function ($aq) {
+                $aq->withoutGlobalScope('created_by')
+                    ->where(function ($scoreQ) {
+                        $scoreQ->whereNull('score')->orWhere('score', '<=', 0);
+                    })
+                    ->whereHas('question', fn ($qq) => $qq->withoutGlobalScope('created_by')->where('type', 'essay'));
+            });
+        } elseif ($essayFilter === 'graded') {
+            $query->whereHas('answers', function ($aq) {
+                $aq->withoutGlobalScope('created_by')
+                    ->where('score', '>', 0)
+                    ->whereHas('question', fn ($qq) => $qq->withoutGlobalScope('created_by')->where('type', 'essay'));
+            });
         }
 
         $studentNameSubquery = Student::withoutGlobalScopes()
@@ -197,7 +246,9 @@ class ExamCorrectionController extends Controller
             'limit',
             'sort',
             'search',
-            'status'
+            'status',
+            'essayFilter',
+            'hasEssayInSession'
         ));
     }
 
@@ -210,6 +261,7 @@ class ExamCorrectionController extends Controller
             'answers' => fn ($q) => $q->withoutGlobalScope('created_by'),
             'answers.question' => fn ($q) => $q->withoutGlobalScope('created_by'),
             'answers.question.options',
+            'answers.question.readingText',
             'answers.option',
         ])->findOrFail($attemptId);
 
@@ -220,9 +272,36 @@ class ExamCorrectionController extends Controller
         }
 
         $session = $attempt->examSession;
-        $totalQuestions = $session && $session->exam_package_id
-            ? $session->examPackage->questions()->withoutGlobalScope('created_by')->count()
-            : ($session ? Question::withoutGlobalScope('created_by')->where('subject_id', $session->subject_id)->count() : 0);
+        $sessionQuestions = $session ? $this->getSessionQuestionsOrdered($session) : collect();
+        $answersByQuestionId = $attempt->answers->keyBy('question_id');
+
+        $orderedItems = collect();
+        $seenQuestionIds = [];
+        $questionNumber = 1;
+
+        foreach ($sessionQuestions as $question) {
+            $seenQuestionIds[$question->id] = true;
+            $orderedItems->push([
+                'number' => $questionNumber++,
+                'question' => $question,
+                'answer' => $answersByQuestionId->get($question->id),
+            ]);
+        }
+
+        // Preserve any answered questions that are no longer attached to the package.
+        foreach ($attempt->answers as $answer) {
+            if ($answer->question && !isset($seenQuestionIds[$answer->question_id])) {
+                $orderedItems->push([
+                    'number' => $questionNumber++,
+                    'question' => $answer->question,
+                    'answer' => $answer,
+                ]);
+            }
+        }
+
+        $totalQuestions = $sessionQuestions->count() > 0 ? $sessionQuestions->count() : $orderedItems->count();
+        $essayCount = $orderedItems->filter(fn ($item) => ($item['question']->type ?? '') === 'essay')->count();
+        $objectiveCount = $orderedItems->count() - $essayCount;
 
         $essayScore = (float) $attempt->answers
             ->filter(fn ($ans) => $ans->question && $ans->question->type === 'essay')
@@ -230,14 +309,32 @@ class ExamCorrectionController extends Controller
 
         $objectiveScore = max(0.0, (float) ($attempt->score ?? 0) - $essayScore);
 
+        $sessionAttemptIds = ExamAttempt::withoutGlobalScope('created_by')
+            ->where('exam_session_id', $attempt->exam_session_id)
+            ->orderBy('id', 'asc')
+            ->pluck('id');
+
+        $currentIndex = $sessionAttemptIds->search($attempt->id);
+        $prevAttemptId = ($currentIndex !== false && $currentIndex > 0) ? $sessionAttemptIds[$currentIndex - 1] : null;
+        $nextAttemptId = ($currentIndex !== false && $currentIndex < $sessionAttemptIds->count() - 1) ? $sessionAttemptIds[$currentIndex + 1] : null;
+        $currentPosition = $currentIndex !== false ? $currentIndex + 1 : 1;
+        $totalAttempts = $sessionAttemptIds->count();
+
         $baseRoute = $this->getBaseRoute();
 
         return view('admin.correction.edit', compact(
             'attempt',
             'baseRoute',
+            'orderedItems',
             'totalQuestions',
+            'essayCount',
+            'objectiveCount',
             'objectiveScore',
-            'essayScore'
+            'essayScore',
+            'prevAttemptId',
+            'nextAttemptId',
+            'currentPosition',
+            'totalAttempts'
         ));
     }
 
@@ -255,31 +352,62 @@ class ExamCorrectionController extends Controller
 
         $request->validate([
             'scores' => 'nullable|array',
-            'scores.*' => 'nullable|numeric|min:0',
+            'scores.*' => 'nullable|numeric|min:0|max:100',
+            'next_action' => 'nullable|in:list,next',
+            'next_attempt_id' => 'nullable|integer',
         ]);
 
-        if ($request->filled('scores')) {
-            foreach ($request->scores as $answerId => $score) {
-                $answer = $attempt->answers()
-                    ->withoutGlobalScope('created_by')
-                    ->with(['question' => fn ($q) => $q->withoutGlobalScope('created_by')])
-                    ->find($answerId);
+        $totalScore = DB::transaction(function () use ($request, $attempt) {
+            if ($request->filled('scores')) {
+                foreach ($request->scores as $answerId => $score) {
+                    $answer = $attempt->answers()
+                        ->withoutGlobalScope('created_by')
+                        ->with(['question' => fn ($q) => $q->withoutGlobalScope('created_by')])
+                        ->find($answerId);
 
-                if ($answer && $answer->question && $answer->question->type === 'essay') {
-                    $numericScore = (float) ($score ?? 0);
-                    $answer->score = $numericScore;
-                    $answer->is_correct = $numericScore > 0;
-                    $answer->save();
+                    if ($answer && $answer->question && $answer->question->type === 'essay') {
+                        $numericScore = (float) ($score ?? 0);
+                        $answer->score = $numericScore;
+                        $answer->is_correct = $numericScore > 0;
+                        $answer->save();
+                    }
                 }
+            }
+
+            // Recalculate unified score (Objective auto-grade + Essay manual scores).
+            $examService = new ExamService();
+
+            return $examService->gradeAttempt($attempt);
+        });
+
+        $successMessage = 'Nilai berhasil disimpan (' . ($attempt->student?->name ?? 'Peserta') . ' - Total Skor: ' . number_format($totalScore, 2) . ').';
+
+        if ($request->input('next_action') === 'next') {
+            $nextId = null;
+
+            if ($request->filled('next_attempt_id')) {
+                $nextId = ExamAttempt::withoutGlobalScope('created_by')
+                    ->where('exam_session_id', $attempt->exam_session_id)
+                    ->where('id', (int) $request->input('next_attempt_id'))
+                    ->value('id');
+            }
+
+            if (!$nextId) {
+                $nextId = ExamAttempt::withoutGlobalScope('created_by')
+                    ->where('exam_session_id', $attempt->exam_session_id)
+                    ->where('id', '>', $attempt->id)
+                    ->orderBy('id', 'asc')
+                    ->value('id');
+            }
+
+            if ($nextId) {
+                return redirect()->route($this->getBaseRoute() . '.edit', $nextId)
+                    ->with('success', $successMessage);
             }
         }
 
-        // Recalculate unified score (Objective auto-grade + Essay manual scores).
-        $examService = new ExamService();
-        $totalScore = $examService->gradeAttempt($attempt);
-
         return redirect()->route($this->getBaseRoute() . '.show', $attempt->exam_session_id)
-            ->with('success', 'Nilai berhasil disimpan. Total Skor: ' . number_format($totalScore, 2));
+            ->with('success', $successMessage);
     }
 
     private function authorizeAttemptFallback($user, ExamAttempt $attempt): void
