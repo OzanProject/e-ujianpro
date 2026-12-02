@@ -151,10 +151,19 @@
                             </div>
                         </form>
 
+                        @include('admin.partials.bulk_actions_bar', [
+                            'resetRoute' => route('admin.teacher.bulk_reset_password'),
+                            'deleteRoute' => route('admin.teacher.bulk_destroy'),
+                            'entityLabel' => 'guru',
+                        ])
+
                         <div class="table-responsive">
                             <table class="table table-bordered table-striped table-hover mb-0">
                                 <thead>
                                     <tr>
+                                        <th style="width: 38px" class="text-center">
+                                            <input type="checkbox" id="check-all" title="Pilih semua">
+                                        </th>
                                         <th style="width: 45px">#</th>
                                         <th>Nama</th>
                                         <th>Email (Username)</th>
@@ -167,6 +176,9 @@
                                 <tbody>
                                     @forelse($teachers as $teacher)
                                         <tr>
+                                            <td class="align-middle text-center">
+                                                <input type="checkbox" class="item-check" value="{{ $teacher->id }}">
+                                            </td>
                                             <td class="align-middle">{{ $loop->iteration + $teachers->firstItem() - 1 }}</td>
                                             <td class="align-middle">
                                                 <div class="font-weight-bold">{{ $teacher->name }}</div>
@@ -248,7 +260,7 @@
                                         </tr>
                                     @empty
                                         <tr>
-                                            <td colspan="7" class="text-center py-4 text-muted">Belum ada data guru yang sesuai.</td>
+                                            <td colspan="8" class="text-center py-4 text-muted">Belum ada data guru yang sesuai.</td>
                                         </tr>
                                     @endforelse
                                 </tbody>

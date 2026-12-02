@@ -515,4 +515,95 @@ class StudentGroupManagementTest extends TestCase
         $badCreate = $this->actingAs($this->admin)->post(route('admin.student_group.store'), ['name' => '-']);
         $badCreate->assertSessionHasErrors('name');
     }
+
+    public function test_student_reset_password_and_bulk_actions_enforce_ownership(): void
+    {
+        $user1Id = DB::table('users')->insertGetId([
+            'name' => 'Siswa User 1',
+            'email' => '7001',
+            'password' => Hash::make('oldpass1'),
+            'role' => 'peserta_ujian',
+            'status' => 'active',
+            'created_by' => $this->admin->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $s1Id = DB::table('students')->insertGetId([
+            'name' => 'Siswa Bulk 1',
+            'nis' => '7001',
+            'password' => Hash::make('oldpass1'),
+            'password_text' => 'oldpass1',
+            'kelas' => 'VII-A',
+            'user_id' => $user1Id,
+            'created_by' => $this->admin->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $s2Id = DB::table('students')->insertGetId([
+            'name' => 'Siswa Bulk 2',
+            'nis' => '7002',
+            'password' => Hash::make('oldpass2'),
+            'password_text' => 'oldpass2',
+            'kelas' => 'VII-A',
+            'created_by' => $this->admin->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $otherStudentId = DB::table('students')->insertGetId([
+            'name' => 'Siswa Sekolah Lain',
+            'nis' => '9999',
+            'password' => Hash::make('keepme'),
+            'password_text' => 'keepme',
+            'kelas' => 'VII-A',
+            'created_by' => $this->otherAdmin->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // Index renders bulk bar & reset button
+        $this->actingAs($this->admin)
+            ->get(route('admin.student.index'))
+            ->assertStatus(200)
+            ->assertSee('Reset Password (12345678)')
+            ->assertSee('Hapus Terpilih');
+
+        // Cross-institution bulk reset fails validation
+        $this->actingAs($this->admin)
+            ->post(route('admin.student.bulk_reset_password'), [
+                'ids' => [$s1Id, $otherStudentId],
+            ])
+            ->assertSessionHasErrors('ids.1');
+
+        // Single reset password updates both student and linked user + password_text
+        $this->actingAs($this->admin)
+            ->post(route('admin.student.reset_password', $s1Id))
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertEquals('12345678', DB::table('students')->where('id', $s1Id)->value('password_text'));
+        $this->assertTrue(Hash::check('12345678', DB::table('students')->where('id', $s1Id)->value('password')));
+        $this->assertTrue(Hash::check('12345678', DB::table('users')->where('id', $user1Id)->value('password')));
+
+        // Bulk reset password
+        $this->actingAs($this->admin)
+            ->post(route('admin.student.bulk_reset_password'), [
+                'ids' => [$s1Id, $s2Id],
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+        $this->assertTrue(Hash::check('12345678', DB::table('students')->where('id', $s2Id)->value('password')));
+
+        // Bulk destroy deletes selected students and linked user accounts
+        $this->actingAs($this->admin)
+            ->post(route('admin.student.bulk_destroy'), [
+                'ids' => [$s1Id, $s2Id],
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertDatabaseMissing('students', ['id' => $s1Id]);
+        $this->assertDatabaseMissing('students', ['id' => $s2Id]);
+        $this->assertDatabaseMissing('users', ['id' => $user1Id]);
+        $this->assertDatabaseHas('students', ['id' => $otherStudentId]);
+    }
 }

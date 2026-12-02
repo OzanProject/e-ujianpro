@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Student;
 use App\Models\StudentGroup;
+use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Maatwebsite\Excel\Facades\Excel;
@@ -314,6 +316,96 @@ class StudentController extends Controller
         $student->delete();
         
         return redirect()->route('admin.student.index')->with('success', 'Peserta berhasil dihapus.');
+    }
+
+    /**
+     * Validate and return owned student IDs for bulk actions.
+     */
+    protected function validateBulkStudentIds(Request $request): array
+    {
+        $user = auth()->user();
+        $institutionId = (int) $user->getInstitutionId();
+
+        $validated = $request->validate([
+            'ids' => ['required', 'array', 'min:1'],
+            'ids.*' => [
+                'integer',
+                Rule::exists('students', 'id')->where(function ($query) use ($user, $institutionId) {
+                    if ($user->role !== 'super_admin') {
+                        $query->where('created_by', $institutionId);
+                    }
+                }),
+            ],
+        ]);
+
+        return array_values(array_unique(array_map('intval', $validated['ids'])));
+    }
+
+    /**
+     * Reset password to default "12345678" for given student IDs and their linked user accounts.
+     */
+    protected function resetStudentsPasswordByIds(array $ids): void
+    {
+        $hashed = Hash::make('12345678');
+
+        DB::transaction(function () use ($ids, $hashed) {
+            $students = Student::withoutGlobalScope('created_by')
+                ->whereIn('id', $ids)
+                ->get(['id', 'user_id']);
+
+            Student::withoutGlobalScope('created_by')
+                ->whereIn('id', $ids)
+                ->update([
+                    'password' => $hashed,
+                    'password_text' => '12345678',
+                ]);
+
+            $userIds = $students->pluck('user_id')->filter()->unique()->values()->all();
+            if (!empty($userIds)) {
+                User::whereIn('id', $userIds)->update([
+                    'password' => $hashed,
+                ]);
+            }
+        });
+    }
+
+    public function resetPassword(string $id)
+    {
+        $student = Student::findOrFail($id);
+        $this->resetStudentsPasswordByIds([$student->id]);
+
+        return redirect()->back()->with('success', "Password peserta {$student->name} berhasil direset menjadi: 12345678");
+    }
+
+    public function bulkResetPassword(Request $request)
+    {
+        $ids = $this->validateBulkStudentIds($request);
+        $this->resetStudentsPasswordByIds($ids);
+
+        return redirect()->back()->with('success', count($ids) . ' peserta berhasil direset passwordnya menjadi: 12345678');
+    }
+
+    public function bulkDestroy(Request $request)
+    {
+        $ids = $this->validateBulkStudentIds($request);
+
+        DB::transaction(function () use ($ids) {
+            $userIds = Student::withoutGlobalScope('created_by')
+                ->whereIn('id', $ids)
+                ->pluck('user_id')
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+
+            Student::withoutGlobalScope('created_by')->whereIn('id', $ids)->delete();
+
+            if (!empty($userIds)) {
+                User::whereIn('id', $userIds)->delete();
+            }
+        });
+
+        return redirect()->back()->with('success', count($ids) . ' peserta berhasil dihapus.');
     }
 
     public function deleteAll()

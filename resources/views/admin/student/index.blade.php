@@ -168,10 +168,38 @@
         <div class="col-12">
              <div class="card">
                 <div class="card-body">
+                    @if(session('success'))
+                        <div class="alert alert-success alert-dismissible fade show">
+                            <i class="fas fa-check-circle mr-1"></i> {{ session('success') }}
+                            <button type="button" class="close" data-dismiss="alert">&times;</button>
+                        </div>
+                    @endif
+                    @if(session('warning'))
+                        <div class="alert alert-warning alert-dismissible fade show">
+                            <i class="fas fa-exclamation-triangle mr-1"></i> {{ session('warning') }}
+                            <button type="button" class="close" data-dismiss="alert">&times;</button>
+                        </div>
+                    @endif
+                    @if(session('error'))
+                        <div class="alert alert-danger alert-dismissible fade show">
+                            <i class="fas fa-ban mr-1"></i> {{ session('error') }}
+                            <button type="button" class="close" data-dismiss="alert">&times;</button>
+                        </div>
+                    @endif
+
+                    @include('admin.partials.bulk_actions_bar', [
+                        'resetRoute' => route('admin.student.bulk_reset_password'),
+                        'deleteRoute' => route('admin.student.bulk_destroy'),
+                        'entityLabel' => 'peserta',
+                    ])
+
                     <div class="table-responsive">
                         <table class="table table-bordered table-striped table-hover">
                             <thead>
                                 <tr>
+                                    <th style="width: 38px" class="text-center">
+                                        <input type="checkbox" id="check-all" title="Pilih semua">
+                                    </th>
                                     <th style="width: 10px">#</th>
                                     <th style="width: 60px">Foto</th>
                                     <th>Nama Lengkap</th>
@@ -180,12 +208,15 @@
                                     <th>Ruangan</th>
                                     <th>Kelompok</th>
                                     <th>Kelas</th>
-                                    <th style="width: 120px" class="text-center">Aksi</th>
+                                    <th style="width: 165px" class="text-center">Aksi</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 @forelse($students as $student)
                                     <tr>
+                                        <td class="text-center align-middle">
+                                            <input type="checkbox" class="item-check" value="{{ $student->id }}">
+                                        </td>
                                         <td>{{ $loop->iteration + $students->firstItem() - 1 }}</td>
                                         <td class="text-center">
                                             @if($student->photo)
@@ -221,24 +252,32 @@
                                         <td>{{ $student->group->name ?? ($student->kelas ?: '-') }}</td>
                                         <td>{{ $student->kelas ?? '-' }} {{ $student->jurusan ? '/ '.$student->jurusan : '' }}</td>
                                         <td class="text-center">
-                                            <form action="{{ route('admin.student.destroy', $student->id) }}" method="POST" onsubmit="return confirm('Hapus peserta ini?');">
-                                                @csrf
-                                                @method('DELETE')
+                                            <div class="btn-group">
                                                 <a href="{{ route('admin.student.show', $student->id) }}" class="btn btn-info btn-xs" title="Detail">
                                                     <i class="fas fa-eye"></i>
                                                 </a>
-                                                <a href="{{ route('admin.student.edit', $student->id) }}" class="btn btn-warning btn-xs" title="Edit">
+                                                <a href="{{ route('admin.student.edit', $student->id) }}" class="btn btn-warning btn-xs ml-1" title="Edit">
                                                     <i class="fas fa-edit"></i>
                                                 </a>
-                                                <button type="submit" class="btn btn-danger btn-xs" title="Hapus">
-                                                    <i class="fas fa-trash"></i>
-                                                </button>
-                                            </form>
+                                                <form action="{{ route('admin.student.reset_password', $student->id) }}" method="POST" class="d-inline ml-1" onsubmit="return confirm('Reset password peserta ini menjadi default 12345678?');">
+                                                    @csrf
+                                                    <button type="submit" class="btn btn-secondary btn-xs" title="Reset Password (12345678)">
+                                                        <i class="fas fa-key"></i>
+                                                    </button>
+                                                </form>
+                                                <form action="{{ route('admin.student.destroy', $student->id) }}" method="POST" class="d-inline ml-1" onsubmit="return confirm('Hapus peserta ini?');">
+                                                    @csrf
+                                                    @method('DELETE')
+                                                    <button type="submit" class="btn btn-danger btn-xs" title="Hapus">
+                                                        <i class="fas fa-trash"></i>
+                                                    </button>
+                                                </form>
+                                            </div>
                                         </td>
                                     </tr>
                                 @empty
                                     <tr>
-                                        <td colspan="8" class="text-center">
+                                        <td colspan="10" class="text-center">
                                             <div class="alert alert-warning" style="margin: 10px;">
                                                 <h4><i class="icon fa fa-warning"></i> Perhatian!</h4>
                                                 Tidak ada data yang sesuai dengan kriteria pencarian Anda.

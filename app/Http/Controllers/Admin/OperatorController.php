@@ -5,20 +5,74 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules;
 
 class OperatorController extends Controller
 {
     /**
+     * Find an operator owned by the current institution.
+     */
+    protected function findOwnedOperator(string $id): User
+    {
+        $user = auth()->user();
+        $query = User::where('role', 'operator');
+
+        if ($user->role !== 'super_admin') {
+            $query->where('created_by', (int) $user->getInstitutionId());
+        }
+
+        return $query->findOrFail($id);
+    }
+
+    /**
+     * Validate and return owned operator IDs for bulk actions.
+     */
+    protected function validateBulkOperatorIds(Request $request): array
+    {
+        $user = auth()->user();
+        $institutionId = (int) $user->getInstitutionId();
+
+        $validated = $request->validate([
+            'ids' => ['required', 'array', 'min:1'],
+            'ids.*' => [
+                'integer',
+                Rule::exists('users', 'id')->where(function ($query) use ($user, $institutionId) {
+                    $query->where('role', 'operator');
+                    if ($user->role !== 'super_admin') {
+                        $query->where('created_by', $institutionId);
+                    }
+                }),
+            ],
+        ]);
+
+        return array_values(array_unique(array_map('intval', $validated['ids'])));
+    }
+
+    /**
      * Display a listing of the resource.
      */
-    public function index()
+    public function index(Request $request)
     {
-        $operators = User::where('role', 'operator')
-            ->where('created_by', auth()->user()->getInstitutionId())
-            ->latest()
-            ->get();
+        $user = auth()->user();
+        $query = User::where('role', 'operator');
+
+        if ($user->role !== 'super_admin') {
+            $query->where('created_by', (int) $user->getInstitutionId());
+        }
+
+        if ($request->filled('q')) {
+            $search = trim($request->q);
+            $query->where(function ($q) use ($search) {
+                $q->where('name', 'like', "%{$search}%")
+                  ->orWhere('email', 'like', "%{$search}%");
+            });
+        }
+
+        $operators = $query->orderByRaw('LOWER(name) ASC')->get();
+
         return view('admin.operator.index', compact('operators'));
     }
 
@@ -35,18 +89,23 @@ class OperatorController extends Controller
      */
     public function store(Request $request)
     {
+        $request->merge([
+            'email' => mb_strtolower(trim((string) $request->input('email', ''))),
+        ]);
+
         $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:'.User::class],
+            'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:' . User::class],
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
         ]);
 
         User::create([
-            'name' => $request->name,
+            'name' => trim($request->name),
             'email' => $request->email,
             'password' => Hash::make($request->password),
-            'role' => 'operator', // Set role otomatis
-            'created_by' => auth()->user()->getInstitutionId(), // Set creator
+            'role' => 'operator',
+            'status' => 'active',
+            'created_by' => (int) auth()->user()->getInstitutionId(),
         ]);
 
         return redirect()->route('admin.operator.index')->with('success', 'Operator berhasil ditambahkan.');
@@ -57,7 +116,7 @@ class OperatorController extends Controller
      */
     public function show(string $id)
     {
-        //
+        return redirect()->route('admin.operator.edit', $id);
     }
 
     /**
@@ -65,12 +124,7 @@ class OperatorController extends Controller
      */
     public function edit(string $id)
     {
-        $operator = User::where('role', 'operator')->where('created_by', auth()->user()->getInstitutionId())->findOrFail($id);
-        
-        // Pastikan yang diedit adalah operator
-        if ($operator->role !== 'operator') {
-            abort(403);
-        }
+        $operator = $this->findOwnedOperator($id);
 
         return view('admin.operator.edit', compact('operator'));
     }
@@ -80,24 +134,27 @@ class OperatorController extends Controller
      */
     public function update(Request $request, string $id)
     {
-        $operator = User::where('role', 'operator')->where('created_by', auth()->user()->getInstitutionId())->findOrFail($id);
+        $operator = $this->findOwnedOperator($id);
 
-        if ($operator->role !== 'operator') {
-            abort(403);
-        }
-
-        $request->validate([
-            'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:users,email,'.$operator->id],
+        $request->merge([
+            'email' => mb_strtolower(trim((string) $request->input('email', ''))),
         ]);
 
-        $operator->name = $request->name;
-        $operator->email = $request->email;
-        
+        $rules = [
+            'name' => ['required', 'string', 'max:255'],
+            'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:users,email,' . $operator->id],
+        ];
+
         if ($request->filled('password')) {
-            $request->validate([
-                'password' => ['confirmed', Rules\Password::defaults()],
-            ]);
+            $rules['password'] = ['confirmed', Rules\Password::defaults()];
+        }
+
+        $request->validate($rules);
+
+        $operator->name = trim($request->name);
+        $operator->email = $request->email;
+
+        if ($request->filled('password')) {
             $operator->password = Hash::make($request->password);
         }
 
@@ -107,16 +164,48 @@ class OperatorController extends Controller
     }
 
     /**
+     * Reset a single operator password to default 12345678.
+     */
+    public function resetPassword(string $id)
+    {
+        $operator = $this->findOwnedOperator($id);
+        $operator->update([
+            'password' => Hash::make('12345678'),
+        ]);
+
+        return redirect()->back()->with('success', "Password akun operator {$operator->name} berhasil direset menjadi: 12345678");
+    }
+
+    public function bulkResetPassword(Request $request)
+    {
+        $ids = $this->validateBulkOperatorIds($request);
+
+        DB::transaction(function () use ($ids) {
+            User::whereIn('id', $ids)->update([
+                'password' => Hash::make('12345678'),
+            ]);
+        });
+
+        return redirect()->back()->with('success', count($ids) . ' akun operator berhasil direset passwordnya menjadi: 12345678');
+    }
+
+    public function bulkDestroy(Request $request)
+    {
+        $ids = $this->validateBulkOperatorIds($request);
+
+        DB::transaction(function () use ($ids) {
+            User::whereIn('id', $ids)->delete();
+        });
+
+        return redirect()->back()->with('success', count($ids) . ' akun operator berhasil dihapus.');
+    }
+
+    /**
      * Remove the specified resource from storage.
      */
     public function destroy(string $id)
     {
-        $operator = User::where('role', 'operator')->where('created_by', auth()->user()->getInstitutionId())->findOrFail($id);
-        
-        if ($operator->role !== 'operator') {
-            abort(403);
-        }
-
+        $operator = $this->findOwnedOperator($id);
         $operator->delete();
 
         return redirect()->route('admin.operator.index')->with('success', 'Operator berhasil dihapus.');

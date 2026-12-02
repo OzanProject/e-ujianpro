@@ -281,6 +281,56 @@ class TeacherController extends Controller
         return redirect()->back()->with('success', "Password akun guru {$teacher->name} berhasil direset menjadi: 12345678");
     }
 
+    /**
+     * Validate and return owned teacher IDs for bulk actions.
+     */
+    protected function validateBulkTeacherIds(Request $request): array
+    {
+        $user = auth()->user();
+        $institutionId = (int) $user->getInstitutionId();
+
+        $validated = $request->validate([
+            'ids' => ['required', 'array', 'min:1'],
+            'ids.*' => [
+                'integer',
+                Rule::exists('users', 'id')->where(function ($query) use ($user, $institutionId) {
+                    $query->where('role', 'pengajar');
+                    if ($user->role !== 'super_admin') {
+                        $query->where('created_by', $institutionId);
+                    }
+                }),
+            ],
+        ]);
+
+        return array_values(array_unique(array_map('intval', $validated['ids'])));
+    }
+
+    public function bulkResetPassword(Request $request)
+    {
+        $ids = $this->validateBulkTeacherIds($request);
+
+        DB::transaction(function () use ($ids) {
+            User::whereIn('id', $ids)->update([
+                'password' => Hash::make('12345678'),
+            ]);
+        });
+
+        return redirect()->back()->with('success', count($ids) . ' akun guru berhasil direset passwordnya menjadi: 12345678');
+    }
+
+    public function bulkDestroy(Request $request)
+    {
+        $ids = $this->validateBulkTeacherIds($request);
+
+        DB::transaction(function () use ($ids) {
+            DB::table('subject_user')->whereIn('user_id', $ids)->delete();
+            DB::table('exam_session_proctors')->whereIn('user_id', $ids)->delete();
+            User::whereIn('id', $ids)->delete();
+        });
+
+        return redirect()->back()->with('success', count($ids) . ' akun guru berhasil dihapus.');
+    }
+
     public function assignProctor(string $id)
     {
         $teacher = $this->findOwnedTeacher($id);

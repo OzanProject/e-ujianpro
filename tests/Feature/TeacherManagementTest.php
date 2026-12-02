@@ -408,4 +408,95 @@ class TeacherManagementTest extends TestCase
             ->assertStatus(200)
             ->assertSee('Reset Password (12345678)');
     }
+
+    public function test_bulk_reset_password_and_bulk_destroy_for_teachers_and_operators_enforce_ownership(): void
+    {
+        $t1 = User::create([
+            'name' => 'Bulk Guru 1',
+            'email' => 'bulkt1@test.sch.id',
+            'password' => Hash::make('old111'),
+            'role' => 'pengajar',
+            'status' => 'active',
+            'created_by' => $this->admin->id,
+        ]);
+        $t2 = User::create([
+            'name' => 'Bulk Guru 2',
+            'email' => 'bulkt2@test.sch.id',
+            'password' => Hash::make('old222'),
+            'role' => 'pengajar',
+            'status' => 'active',
+            'created_by' => $this->admin->id,
+        ]);
+        $otherTeacher = User::create([
+            'name' => 'Guru Lembaga Lain',
+            'email' => 'otherteacher@test.sch.id',
+            'password' => Hash::make('otherpass'),
+            'role' => 'pengajar',
+            'status' => 'active',
+            'created_by' => $this->otherAdmin->id,
+        ]);
+
+        // Cross-institution teacher ID in bulk reset must fail validation
+        $this->actingAs($this->admin)
+            ->post(route('admin.teacher.bulk_reset_password'), [
+                'ids' => [$t1->id, $otherTeacher->id],
+            ])
+            ->assertSessionHasErrors('ids.1');
+
+        // Bulk reset password succeeds for owned teachers
+        $this->actingAs($this->admin)
+            ->post(route('admin.teacher.bulk_reset_password'), [
+                'ids' => [$t1->id, $t2->id],
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertTrue(Hash::check('12345678', $t1->fresh()->password));
+        $this->assertTrue(Hash::check('12345678', $t2->fresh()->password));
+        $this->assertTrue(Hash::check('otherpass', $otherTeacher->fresh()->password));
+
+        // Bulk destroy teachers deletes owned teachers cleanly
+        $this->actingAs($this->admin)
+            ->post(route('admin.teacher.bulk_destroy'), [
+                'ids' => [$t1->id, $t2->id],
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertDatabaseMissing('users', ['id' => $t1->id]);
+        $this->assertDatabaseMissing('users', ['id' => $t2->id]);
+        $this->assertDatabaseHas('users', ['id' => $otherTeacher->id]);
+
+        // Operator index, single reset, bulk reset, and bulk destroy
+        $op2 = User::create([
+            'name' => 'Operator Dua',
+            'email' => 'op2@test.sch.id',
+            'password' => Hash::make('oldop'),
+            'role' => 'operator',
+            'status' => 'active',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->get(route('admin.operator.index'))
+            ->assertStatus(200)
+            ->assertSee('Operator Dua')
+            ->assertSee('Reset Password (12345678)');
+
+        $this->actingAs($this->admin)
+            ->post(route('admin.operator.bulk_reset_password'), [
+                'ids' => [$this->operator->id, $op2->id],
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+        $this->assertTrue(Hash::check('12345678', $op2->fresh()->password));
+
+        $this->actingAs($this->admin)
+            ->post(route('admin.operator.bulk_destroy'), [
+                'ids' => [$op2->id],
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+        $this->assertDatabaseMissing('users', ['id' => $op2->id]);
+    }
 }
