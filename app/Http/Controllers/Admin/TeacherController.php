@@ -2,28 +2,120 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Exports\TeacherTemplateExport;
 use App\Http\Controllers\Controller;
+use App\Imports\TeachersImport;
+use App\Models\ExamRoom;
+use App\Models\ExamSession;
+use App\Models\Subject;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules;
 use Maatwebsite\Excel\Facades\Excel;
-use App\Imports\TeachersImport;
-use App\Exports\TeacherTemplateExport;
 
 class TeacherController extends Controller
 {
     /**
+     * Find a teacher ('pengajar') owned by the current institution.
+     */
+    protected function findOwnedTeacher(string $id): User
+    {
+        $user = auth()->user();
+        $query = User::where('role', 'pengajar');
+
+        if ($user->role !== 'super_admin') {
+            $query->where('created_by', (int) $user->getInstitutionId());
+        }
+
+        return $query->findOrFail($id);
+    }
+
+    /**
+     * Get subjects scoped to the given institution ID, sorted A-Z.
+     */
+    protected function getInstitutionSubjects(int $institutionId)
+    {
+        return Subject::withoutGlobalScope('created_by')
+            ->where('created_by', $institutionId)
+            ->orderBy('name')
+            ->get();
+    }
+
+    /**
+     * Validation rule ensuring subject IDs belong to the current institution.
+     */
+    protected function scopedSubjectRule(int $institutionId)
+    {
+        return Rule::exists('subjects', 'id')->where(
+            fn ($query) => $query->where('created_by', $institutionId)
+        );
+    }
+
+    /**
      * Display a listing of the resource.
      */
-    public function index()
+    public function index(Request $request)
     {
-        // Ambil user dengan role 'pengajar' yang dibuat oleh user yang login
-        $teachers = User::where('role', 'pengajar')
-                        ->where('created_by', auth()->user()->getInstitutionId())
-                        ->latest()
-                        ->get();
-        return view('admin.teacher.index', compact('teachers'));
+        $user = auth()->user();
+        $institutionId = (int) $user->getInstitutionId();
+
+        $baseQuery = User::where('role', 'pengajar');
+        if ($user->role !== 'super_admin') {
+            $baseQuery->where('created_by', $institutionId);
+        }
+
+        $stats = [
+            'total' => (clone $baseQuery)->count(),
+            'active' => (clone $baseQuery)->where('status', 'active')->count(),
+            'pending' => (clone $baseQuery)->where('status', 'pending')->count(),
+            'suspended' => (clone $baseQuery)->where('status', 'suspended')->count(),
+        ];
+
+        $query = (clone $baseQuery)
+            ->with([
+                'subjects' => fn ($q) => $q->withoutGlobalScope('created_by')->orderBy('name'),
+            ])
+            ->withCount('proctorAssignments');
+
+        if ($request->filled('q')) {
+            $search = trim($request->q);
+            $query->where(function ($q) use ($search) {
+                $q->where('name', 'like', "%{$search}%")
+                  ->orWhere('email', 'like', "%{$search}%");
+            });
+        }
+
+        if ($request->filled('status')) {
+            $query->where('status', $request->status);
+        }
+
+        if ($request->filled('subject_id')) {
+            $subjectId = (int) $request->subject_id;
+            $query->whereHas('subjects', function ($q) use ($subjectId) {
+                $q->withoutGlobalScope('created_by')->where('subjects.id', $subjectId);
+            });
+        }
+
+        $sort = $request->input('sort', 'name_asc');
+        if ($sort === 'latest') {
+            $query->latest();
+        } else {
+            $query->orderByRaw('LOWER(name) ASC');
+        }
+
+        $perPage = in_array((int) $request->input('per_page', 25), [10, 25, 50, 100], true)
+            ? (int) $request->input('per_page', 25)
+            : 25;
+
+        $teachers = $query->paginate($perPage)->appends($request->query());
+        $subjects = $user->role === 'super_admin'
+            ? Subject::withoutGlobalScope('created_by')->orderBy('name')->get()
+            : $this->getInstitutionSubjects($institutionId);
+
+        return view('admin.teacher.index', compact('teachers', 'subjects', 'stats'));
     }
 
     /**
@@ -31,7 +123,9 @@ class TeacherController extends Controller
      */
     public function create()
     {
-        $subjects = \App\Models\Subject::orderBy('name')->get();
+        $institutionId = (int) auth()->user()->getInstitutionId();
+        $subjects = $this->getInstitutionSubjects($institutionId);
+
         return view('admin.teacher.create', compact('subjects'));
     }
 
@@ -40,28 +134,36 @@ class TeacherController extends Controller
      */
     public function store(Request $request)
     {
+        $institutionId = (int) auth()->user()->getInstitutionId();
+        $request->merge([
+            'email' => mb_strtolower(trim((string) $request->input('email', ''))),
+        ]);
+
         $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:'.User::class],
+            'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:' . User::class],
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
-            'subjects' => ['required', 'array'], // Validasi subjects wajib dipilih
-            'subjects.*' => ['exists:subjects,id'],
+            'subjects' => ['required', 'array', 'min:1'],
+            'subjects.*' => [$this->scopedSubjectRule($institutionId)],
         ], [
             'subjects.required' => 'Pilih minimal satu mata pelajaran.',
         ]);
 
-        $teacher = User::create([
-            'name' => $request->name,
-            'email' => $request->email,
-            'password' => Hash::make($request->password),
-            'role' => 'pengajar',
-            'created_by' => auth()->user()->getInstitutionId(), // Save Creator ID
-        ]);
+        DB::transaction(function () use ($request, $institutionId) {
+            $teacher = User::create([
+                'name' => trim($request->name),
+                'email' => $request->email,
+                'password' => Hash::make($request->password),
+                'role' => 'pengajar',
+                'status' => 'active',
+                'created_by' => $institutionId,
+            ]);
 
-        // Simpan relasi mata pelajaran
-        $teacher->subjects()->sync($request->subjects);
+            $teacher->subjects()->sync($request->subjects);
+        });
 
-        return redirect()->route('admin.teacher.index')->with('success', 'Guru berhasil ditambahkan beserta mata pelajaran yang diampu.');
+        return redirect()->route('admin.teacher.index')
+            ->with('success', 'Guru berhasil ditambahkan beserta mata pelajaran yang diampu.');
     }
 
     /**
@@ -69,7 +171,7 @@ class TeacherController extends Controller
      */
     public function show(string $id)
     {
-        //
+        return redirect()->route('admin.teacher.edit', $id);
     }
 
     /**
@@ -77,16 +179,12 @@ class TeacherController extends Controller
      */
     public function edit(string $id)
     {
-        $teacher = User::where('role', 'pengajar')
-                       ->where('created_by', auth()->user()->getInstitutionId())
-                       ->findOrFail($id);
-        
-        // Pastikan yang diedit adalah pengajar
-        if ($teacher->role !== 'pengajar') {
-            abort(403);
-        }
+        $teacher = $this->findOwnedTeacher($id);
+        $teacher->load(['subjects' => fn ($q) => $q->withoutGlobalScope('created_by')]);
 
-        $subjects = \App\Models\Subject::orderBy('name')->get();
+        $institutionId = (int) ($teacher->created_by ?: auth()->user()->getInstitutionId());
+        $subjects = $this->getInstitutionSubjects($institutionId);
+
         return view('admin.teacher.edit', compact('teacher', 'subjects'));
     }
 
@@ -95,39 +193,42 @@ class TeacherController extends Controller
      */
     public function update(Request $request, string $id)
     {
-        $teacher = User::where('role', 'pengajar')
-                       ->where('created_by', auth()->user()->getInstitutionId())
-                       ->findOrFail($id);
+        $teacher = $this->findOwnedTeacher($id);
+        $institutionId = (int) ($teacher->created_by ?: auth()->user()->getInstitutionId());
 
-        if ($teacher->role !== 'pengajar') {
-            abort(403);
+        $request->merge([
+            'email' => mb_strtolower(trim((string) $request->input('email', ''))),
+        ]);
+
+        $rules = [
+            'name' => ['required', 'string', 'max:255'],
+            'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:users,email,' . $teacher->id],
+            'subjects' => ['required', 'array', 'min:1'],
+            'subjects.*' => [$this->scopedSubjectRule($institutionId)],
+        ];
+
+        if ($request->filled('password')) {
+            $rules['password'] = ['confirmed', Rules\Password::defaults()];
         }
 
-        $request->validate([
-            'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:users,email,'.$teacher->id],
-            'subjects' => ['required', 'array'],
-            'subjects.*' => ['exists:subjects,id'],
-        ], [
+        $request->validate($rules, [
             'subjects.required' => 'Pilih minimal satu mata pelajaran.',
         ]);
 
-        $teacher->name = $request->name;
-        $teacher->email = $request->email;
-        
-        if ($request->filled('password')) {
-            $request->validate([
-                'password' => ['confirmed', Rules\Password::defaults()],
-            ]);
-            $teacher->password = Hash::make($request->password);
-        }
+        DB::transaction(function () use ($request, $teacher) {
+            $teacher->name = trim($request->name);
+            $teacher->email = $request->email;
 
-        $teacher->save();
+            if ($request->filled('password')) {
+                $teacher->password = Hash::make($request->password);
+            }
 
-        // Update relasi mata pelajaran
-        $teacher->subjects()->sync($request->subjects);
+            $teacher->save();
+            $teacher->subjects()->sync($request->subjects);
+        });
 
-        return redirect()->route('admin.teacher.index')->with('success', 'Data Guru dan mata pelajaran berhasil diperbarui.');
+        return redirect()->route('admin.teacher.index')
+            ->with('success', 'Data Guru dan mata pelajaran berhasil diperbarui.');
     }
 
     /**
@@ -135,63 +236,57 @@ class TeacherController extends Controller
      */
     public function destroy(string $id)
     {
-        $teacher = User::where('role', 'pengajar')
-                       ->where('created_by', auth()->user()->getInstitutionId())
-                       ->findOrFail($id);
-        
-        if ($teacher->role !== 'pengajar') {
-            abort(403);
-        }
+        $teacher = $this->findOwnedTeacher($id);
 
-        $teacher->delete();
+        DB::transaction(function () use ($teacher) {
+            $teacher->subjects()->detach();
+            $teacher->proctorAssignments()->detach();
+            $teacher->delete();
+        });
 
         return redirect()->route('admin.teacher.index')->with('success', 'Guru berhasil dihapus.');
     }
 
     public function approve(string $id)
     {
-        $teacher = User::where('role', 'pengajar')->where('created_by', auth()->user()->getInstitutionId())->findOrFail($id);
-        if ($teacher->role !== 'pengajar') abort(403);
-        
+        $teacher = $this->findOwnedTeacher($id);
         $teacher->update(['status' => 'active']);
+
         return redirect()->back()->with('success', 'Akun guru berhasil disetujui dan diaktifkan.');
     }
 
     public function suspend(string $id)
     {
-        $teacher = User::where('role', 'pengajar')->where('created_by', auth()->user()->getInstitutionId())->findOrFail($id);
-        if ($teacher->role !== 'pengajar') abort(403);
-        
+        $teacher = $this->findOwnedTeacher($id);
         $teacher->update(['status' => 'suspended']);
+
         return redirect()->back()->with('success', 'Akun guru berhasil dinonaktifkan (suspend).');
     }
 
     public function activate(string $id)
     {
-        $teacher = User::where('role', 'pengajar')->where('created_by', auth()->user()->getInstitutionId())->findOrFail($id);
-        if ($teacher->role !== 'pengajar') abort(403);
-        
+        $teacher = $this->findOwnedTeacher($id);
         $teacher->update(['status' => 'active']);
+
         return redirect()->back()->with('success', 'Akun guru berhasil diaktifkan kembali.');
     }
 
     public function assignProctor(string $id)
     {
-        $teacher = User::where('role', 'pengajar')->where('created_by', auth()->user()->getInstitutionId())->findOrFail($id);
-        if ($teacher->role !== 'pengajar') abort(403);
-        
-        $institutionId = auth()->user()->getInstitutionId();
-        
-        // Fetch active exam sessions for this institution
-        $sessions = \App\Models\ExamSession::where('created_by', $institutionId)
-                        ->where('is_active', true)
-                        ->orderBy('start_time', 'asc')
-                        ->get();
-                        
-        // Fetch rooms for this institution
-        $rooms = \App\Models\ExamRoom::where('created_by', $institutionId)->get();
-        
-        // Fetch current assignments for this teacher
+        $teacher = $this->findOwnedTeacher($id);
+        $institutionId = (int) ($teacher->created_by ?: auth()->user()->getInstitutionId());
+
+        $sessions = ExamSession::with('subject')
+            ->where('created_by', $institutionId)
+            ->where('is_active', true)
+            ->orderBy('start_time', 'asc')
+            ->get();
+
+        $rooms = ExamRoom::withoutGlobalScope('created_by')
+            ->where('created_by', $institutionId)
+            ->orderBy('name')
+            ->get();
+
         $assignments = $teacher->proctorAssignments()->get();
 
         return view('admin.teacher.assign_proctor', compact('teacher', 'sessions', 'rooms', 'assignments'));
@@ -199,30 +294,50 @@ class TeacherController extends Controller
 
     public function storeProctor(Request $request, string $id)
     {
-        $teacher = User::where('role', 'pengajar')->where('created_by', auth()->user()->getInstitutionId())->findOrFail($id);
-        if ($teacher->role !== 'pengajar') abort(403);
+        $teacher = $this->findOwnedTeacher($id);
+        $institutionId = (int) ($teacher->created_by ?: auth()->user()->getInstitutionId());
 
         $request->validate([
-            'assignments' => 'array',
-            'assignments.*.exam_session_id' => 'required|exists:exam_sessions,id',
-            'assignments.*.exam_room_id' => 'required|exists:exam_rooms,id',
+            'assignments' => ['nullable', 'array'],
+            'assignments.*.exam_session_id' => [
+                'required',
+                Rule::exists('exam_sessions', 'id')->where(
+                    fn ($query) => $query->where('created_by', $institutionId)
+                ),
+            ],
+            'assignments.*.exam_room_id' => [
+                'required',
+                Rule::exists('exam_rooms', 'id')->where(
+                    fn ($query) => $query->where('created_by', $institutionId)
+                ),
+            ],
         ]);
 
-        // First detach all current assignments
-        $teacher->proctorAssignments()->detach();
+        DB::transaction(function () use ($request, $teacher) {
+            $teacher->proctorAssignments()->detach();
 
-        // Attach new assignments if any
-        if ($request->has('assignments') && is_array($request->assignments)) {
-            foreach ($request->assignments as $assignment) {
-                $teacher->proctorAssignments()->attach($assignment['exam_session_id'], ['exam_room_id' => $assignment['exam_room_id']]);
+            $seenPairs = [];
+            foreach ($request->input('assignments', []) as $assignment) {
+                $sessionId = (int) $assignment['exam_session_id'];
+                $roomId = (int) $assignment['exam_room_id'];
+                $pairKey = "{$sessionId}-{$roomId}";
+
+                if (isset($seenPairs[$pairKey])) {
+                    continue;
+                }
+                $seenPairs[$pairKey] = true;
+
+                $teacher->proctorAssignments()->attach($sessionId, ['exam_room_id' => $roomId]);
             }
-        }
+        });
 
         return redirect()->route('admin.teacher.index')->with('success', 'Penugasan pengawas berhasil disimpan.');
     }
 
     public function import(Request $request)
     {
+        set_time_limit(0);
+
         $request->validate([
             'file' => 'required|mimes:xlsx,xls,csv',
         ]);
@@ -230,20 +345,19 @@ class TeacherController extends Controller
         try {
             $importer = new TeachersImport();
             Excel::import($importer, $request->file('file'));
-            
+
             $msg = "Import Selesai. {$importer->importedCount} guru baru berhasil ditambahkan.";
-            
-            // Warnings/Info
+
             if (count($importer->skippedErrors) > 0) {
-                $msg .= " WARNING: " . implode('; ', $importer->skippedErrors);
+                $msg .= ' WARNING: ' . implode('; ', $importer->skippedErrors);
             }
 
             if (count($importer->duplicates) > 0) {
                 $duplicateList = implode(', ', array_slice($importer->duplicates, 0, 5));
                 if (count($importer->duplicates) > 5) {
-                    $duplicateList .= ", dan " . (count($importer->duplicates) - 5) . " lainnya";
+                    $duplicateList .= ', dan ' . (count($importer->duplicates) - 5) . ' lainnya';
                 }
-                $msg .= " INFO: " . count($importer->duplicates) . " data diperbarui: " . $duplicateList;
+                $msg .= ' INFO: ' . count($importer->duplicates) . ' data diperbarui: ' . $duplicateList;
             }
 
             $alertType = (count($importer->skippedErrors) > 0) ? 'warning' : 'success';

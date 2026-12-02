@@ -38,7 +38,7 @@
                                 @enderror
                             </div>
                             <div class="form-group">
-                                <label for="email">Email address</label>
+                                <label for="email">Email (Username Login)</label>
                                 <input type="email" class="form-control @error('email') is-invalid @enderror" id="email" name="email" value="{{ old('email', $teacher->email) }}" placeholder="Masukkan email">
                                 @error('email')
                                     <span class="error invalid-feedback">{{ $message }}</span>
@@ -47,19 +47,30 @@
 
                             <div class="form-group">
                                 <label>Mata Pelajaran yang Diampu</label>
+                                @php
+                                    $selectedSubjects = old('subjects', $teacher->subjects->pluck('id')->all());
+                                @endphp
                                 <div class="row">
-                                    @foreach($subjects as $subject)
+                                    @forelse($subjects as $subject)
                                         <div class="col-md-4">
                                             <div class="custom-control custom-checkbox">
-                                                <input class="custom-control-input" type="checkbox" id="subject_{{ $subject->id }}" name="subjects[]" value="{{ $subject->id }}" 
-                                                    {{ $teacher->subjects->contains($subject->id) ? 'checked' : '' }}>
+                                                <input class="custom-control-input"
+                                                       type="checkbox"
+                                                       id="subject_{{ $subject->id }}"
+                                                       name="subjects[]"
+                                                       value="{{ $subject->id }}"
+                                                       {{ in_array($subject->id, $selectedSubjects) ? 'checked' : '' }}>
                                                 <label for="subject_{{ $subject->id }}" class="custom-control-label">{{ $subject->name }}</label>
                                             </div>
                                         </div>
-                                    @endforeach
+                                    @empty
+                                        <div class="col-12">
+                                            <p class="text-muted small mb-0">Belum ada mata pelajaran.</p>
+                                        </div>
+                                    @endforelse
                                 </div>
                                 @error('subjects')
-                                    <small class="text-danger">{{ $message }}</small>
+                                    <small class="text-danger d-block mt-1">{{ $message }}</small>
                                 @enderror
                             </div>
                             <div class="form-group">

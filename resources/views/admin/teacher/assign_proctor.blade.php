@@ -18,6 +18,16 @@
             <small class="text-muted">Pilih sesi ujian yang akan diawasi beserta ruangannya.</small>
         </div>
         <div class="card-body">
+            @if($sessions->isEmpty() || $rooms->isEmpty())
+                <div class="alert alert-warning">
+                    <i class="fas fa-exclamation-triangle mr-1"></i>
+                    @if($sessions->isEmpty())
+                        Belum ada sesi ujian aktif di lembaga Anda. Silakan buat/aktifkan sesi ujian terlebih dahulu.
+                    @else
+                        Belum ada data ruangan ujian. Silakan tambahkan ruangan terlebih dahulu.
+                    @endif
+                </div>
+            @endif
             <form action="{{ route('admin.teacher.store_proctor', $teacher->id) }}" method="POST">
                 @csrf
                 <div class="table-responsive">

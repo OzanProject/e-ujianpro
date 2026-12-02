@@ -1,0 +1,379 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Imports\TeachersImport;
+use App\Models\ExamRoom;
+use App\Models\ExamSession;
+use App\Models\Institution;
+use App\Models\Subject;
+use App\Models\User;
+use Carbon\Carbon;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
+use Tests\TestCase;
+
+class TeacherManagementTest extends TestCase
+{
+    protected User $admin;
+    protected User $operator;
+    protected User $otherAdmin;
+    protected Subject $subjectMath;
+    protected Subject $subjectIndo;
+    protected Subject $otherSubject;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->createTestingSchema();
+
+        $this->admin = User::create([
+            'name' => 'Admin SMPN A',
+            'email' => 'admina@test.sch.id',
+            'password' => Hash::make('password'),
+            'role' => 'admin_lembaga',
+            'status' => 'active',
+        ]);
+
+        Institution::create([
+            'user_id' => $this->admin->id,
+            'name' => 'SMPN A',
+            'subdomain' => 'smpna',
+        ]);
+
+        $this->operator = User::create([
+            'name' => 'Operator SMPN A',
+            'email' => 'operatora@test.sch.id',
+            'password' => Hash::make('password'),
+            'role' => 'operator',
+            'status' => 'active',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $this->otherAdmin = User::create([
+            'name' => 'Admin SMPN B',
+            'email' => 'adminb@test.sch.id',
+            'password' => Hash::make('password'),
+            'role' => 'admin_lembaga',
+            'status' => 'active',
+        ]);
+
+        Institution::create([
+            'user_id' => $this->otherAdmin->id,
+            'name' => 'SMPN B',
+            'subdomain' => 'smpnb',
+        ]);
+
+        $this->subjectMath = Subject::create([
+            'code' => 'MTK',
+            'name' => 'Matematika',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $this->subjectIndo = Subject::create([
+            'code' => 'BIN',
+            'name' => 'Bahasa Indonesia',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $this->otherSubject = Subject::withoutGlobalScope('created_by')->create([
+            'code' => 'FIS',
+            'name' => 'Fisika Sekolah Lain',
+            'created_by' => $this->otherAdmin->id,
+        ]);
+    }
+
+    private function createTestingSchema(): void
+    {
+        Schema::dropAllTables();
+
+        Schema::create('users', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('email')->unique();
+            $table->timestamp('email_verified_at')->nullable();
+            $table->string('password');
+            $table->string('role')->default('peserta_ujian');
+            $table->string('status')->default('active');
+            $table->integer('max_students')->nullable();
+            $table->integer('points_balance')->default(0);
+            $table->string('whatsapp')->nullable();
+            $table->string('photo')->nullable();
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->unsignedBigInteger('exam_room_id')->nullable();
+            $table->rememberToken();
+            $table->timestamps();
+        });
+
+        Schema::create('institutions', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('user_id');
+            $table->string('name');
+            $table->string('subdomain')->unique();
+            $table->string('logo')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('settings', function (Blueprint $table) {
+            $table->id();
+            $table->string('key')->unique();
+            $table->text('value')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('subjects', function (Blueprint $table) {
+            $table->id();
+            $table->string('code');
+            $table->string('name');
+            $table->integer('kkm')->default(75);
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('subject_user', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('subject_id');
+            $table->unsignedBigInteger('user_id');
+            $table->timestamps();
+        });
+
+        Schema::create('exam_rooms', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('exam_sessions', function (Blueprint $table) {
+            $table->id();
+            $table->string('title');
+            $table->unsignedBigInteger('subject_id');
+            $table->unsignedBigInteger('exam_package_id')->nullable();
+            $table->unsignedBigInteger('exam_type_id')->nullable();
+            $table->dateTime('start_time');
+            $table->dateTime('end_time');
+            $table->integer('duration');
+            $table->boolean('is_active')->default(true);
+            $table->boolean('show_score')->default(true);
+            $table->string('token')->nullable();
+            $table->string('target_kelas')->nullable();
+            $table->integer('kkm')->nullable();
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('exam_session_proctors', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('exam_session_id');
+            $table->unsignedBigInteger('user_id');
+            $table->unsignedBigInteger('exam_room_id');
+            $table->timestamps();
+        });
+    }
+
+    public function test_index_displays_subjects_stats_filters_and_sorts_a_to_z(): void
+    {
+        $t1 = User::create([
+            'name' => 'Zulfa Guru',
+            'email' => 'zulfa@test.sch.id',
+            'password' => Hash::make('password'),
+            'role' => 'pengajar',
+            'status' => 'active',
+            'created_by' => $this->admin->id,
+        ]);
+        $t1->subjects()->sync([$this->subjectMath->id]);
+
+        $t2 = User::create([
+            'name' => 'Ahmad Guru',
+            'email' => 'ahmad@test.sch.id',
+            'password' => Hash::make('password'),
+            'role' => 'pengajar',
+            'status' => 'pending',
+            'created_by' => $this->admin->id,
+        ]);
+        $t2->subjects()->sync([$this->subjectIndo->id]);
+
+        // Cross-institution teacher should never appear
+        User::create([
+            'name' => 'Budi Sekolah Lain',
+            'email' => 'budi@other.sch.id',
+            'password' => Hash::make('password'),
+            'role' => 'pengajar',
+            'status' => 'active',
+            'created_by' => $this->otherAdmin->id,
+        ]);
+
+        $res = $this->actingAs($this->admin)->get(route('admin.teacher.index'));
+        $res->assertStatus(200);
+        $res->assertSeeInOrder(['Ahmad Guru', 'Zulfa Guru']);
+        $res->assertSee('Matematika');
+        $res->assertSee('Bahasa Indonesia');
+        $res->assertDontSee('Budi Sekolah Lain');
+        $res->assertViewHas('stats', [
+            'total' => 2,
+            'active' => 1,
+            'pending' => 1,
+            'suspended' => 0,
+        ]);
+
+        // Filter by subject + search
+        $filtered = $this->actingAs($this->admin)->get(route('admin.teacher.index', [
+            'subject_id' => $this->subjectMath->id,
+            'status' => 'active',
+        ]));
+        $filtered->assertStatus(200);
+        $filtered->assertSee('Zulfa Guru');
+        $filtered->assertDontSee('Ahmad Guru');
+    }
+
+    public function test_store_and_update_enforce_scoped_subjects_and_lowercase_email(): void
+    {
+        // Reject subject from another institution
+        $invalidStore = $this->actingAs($this->admin)->post(route('admin.teacher.store'), [
+            'name' => 'Siti Guru',
+            'email' => 'SITI@TEST.SCH.ID',
+            'password' => 'Password123!',
+            'password_confirmation' => 'Password123!',
+            'subjects' => [$this->otherSubject->id],
+        ]);
+        $invalidStore->assertSessionHasErrors('subjects.0');
+
+        // Valid store
+        $validStore = $this->actingAs($this->admin)->post(route('admin.teacher.store'), [
+            'name' => 'Siti Guru',
+            'email' => '  SITI@TEST.SCH.ID  ',
+            'password' => 'Password123!',
+            'password_confirmation' => 'Password123!',
+            'subjects' => [$this->subjectMath->id],
+        ]);
+        $validStore->assertRedirect(route('admin.teacher.index'));
+
+        $teacher = User::where('email', 'siti@test.sch.id')->firstOrFail();
+        $this->assertEquals('active', $teacher->status);
+        $this->assertEquals($this->admin->id, $teacher->created_by);
+        $this->assertTrue($teacher->subjects->contains($this->subjectMath->id));
+
+        // Update subjects + status actions
+        $updateRes = $this->actingAs($this->admin)->put(route('admin.teacher.update', $teacher->id), [
+            'name' => 'Siti Guru Updated',
+            'email' => 'siti@test.sch.id',
+            'subjects' => [$this->subjectMath->id, $this->subjectIndo->id],
+        ]);
+        $updateRes->assertRedirect(route('admin.teacher.index'));
+        $this->assertEquals(2, $teacher->fresh()->subjects()->count());
+
+        $this->actingAs($this->admin)->post(route('admin.teacher.suspend', $teacher->id))->assertRedirect();
+        $this->assertEquals('suspended', $teacher->fresh()->status);
+
+        $this->actingAs($this->admin)->post(route('admin.teacher.activate', $teacher->id))->assertRedirect();
+        $this->assertEquals('active', $teacher->fresh()->status);
+
+        // Cross-institution admin gets 404
+        $this->actingAs($this->otherAdmin)->delete(route('admin.teacher.destroy', $teacher->id))->assertStatus(404);
+    }
+
+    public function test_assign_and_store_proctor_enforce_institution_scope_and_deduplicate(): void
+    {
+        $teacher = User::create([
+            'name' => 'Pengawas Satu',
+            'email' => 'pengawas1@test.sch.id',
+            'password' => Hash::make('password'),
+            'role' => 'pengajar',
+            'status' => 'active',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $session = ExamSession::create([
+            'title' => 'UTS MTK',
+            'subject_id' => $this->subjectMath->id,
+            'start_time' => Carbon::now(),
+            'end_time' => Carbon::now()->addHours(2),
+            'duration' => 60,
+            'is_active' => true,
+            'created_by' => $this->admin->id,
+        ]);
+
+        $room = ExamRoom::create([
+            'name' => 'Ruang 01',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $otherSession = ExamSession::create([
+            'title' => 'UTS Sekolah Lain',
+            'subject_id' => $this->otherSubject->id,
+            'start_time' => Carbon::now(),
+            'end_time' => Carbon::now()->addHours(2),
+            'duration' => 60,
+            'is_active' => true,
+            'created_by' => $this->otherAdmin->id,
+        ]);
+
+        // Page renders cleanly
+        $this->actingAs($this->admin)
+            ->get(route('admin.teacher.assign_proctor', $teacher->id))
+            ->assertStatus(200)
+            ->assertSee('UTS MTK')
+            ->assertDontSee('UTS Sekolah Lain');
+
+        // Cross-institution session rejected
+        $badAssign = $this->actingAs($this->admin)->post(route('admin.teacher.store_proctor', $teacher->id), [
+            'assignments' => [
+                ['exam_session_id' => $otherSession->id, 'exam_room_id' => $room->id],
+            ],
+        ]);
+        $badAssign->assertSessionHasErrors('assignments.0.exam_session_id');
+
+        // Duplicate pairs are deduplicated cleanly
+        $goodAssign = $this->actingAs($this->admin)->post(route('admin.teacher.store_proctor', $teacher->id), [
+            'assignments' => [
+                ['exam_session_id' => $session->id, 'exam_room_id' => $room->id],
+                ['exam_session_id' => $session->id, 'exam_room_id' => $room->id],
+            ],
+        ]);
+        $goodAssign->assertRedirect(route('admin.teacher.index'));
+
+        $this->assertEquals(1, DB::table('exam_session_proctors')->where('user_id', $teacher->id)->count());
+
+        // Deleting teacher cleans pivots
+        $this->actingAs($this->admin)->delete(route('admin.teacher.destroy', $teacher->id))->assertRedirect();
+        $this->assertEquals(0, DB::table('exam_session_proctors')->where('user_id', $teacher->id)->count());
+    }
+
+    public function test_teachers_import_by_operator_uses_institution_owner_and_normalizes_email(): void
+    {
+        $this->actingAs($this->operator);
+        $importer = new TeachersImport();
+
+        $importer->model([
+            'nama_lengkap' => 'Guru Operator Import',
+            'email' => '  GURU.IMPORT@TEST.SCH.ID ',
+            'mata_pelajaran' => 'Matematika, Bahasa Inggris',
+        ]);
+
+        $this->assertEquals(1, $importer->importedCount);
+
+        $teacher = User::where('email', 'guru.import@test.sch.id')->first();
+        $this->assertNotNull($teacher);
+        $this->assertEquals($this->admin->id, $teacher->created_by);
+
+        $newSubject = Subject::withoutGlobalScope('created_by')
+            ->where('created_by', $this->admin->id)
+            ->where('name', 'Bahasa Inggris')
+            ->first();
+        $this->assertNotNull($newSubject);
+        $this->assertTrue($teacher->subjects()->where('subjects.id', $this->subjectMath->id)->exists());
+        $this->assertTrue($teacher->subjects()->where('subjects.id', $newSubject->id)->exists());
+
+        // Re-importing with another subject keeps previously assigned subjects
+        $importer2 = new TeachersImport();
+        $importer2->model([
+            'nama_lengkap' => 'Guru Operator Import',
+            'email' => 'guru.import@test.sch.id',
+            'mata_pelajaran' => 'Bahasa Indonesia',
+        ]);
+        $this->assertEquals(3, $teacher->fresh()->subjects()->count());
+    }
+}
