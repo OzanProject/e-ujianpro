@@ -10,10 +10,10 @@
             <div class="card-header">
                 <h3 class="card-title">Tampilan Soal (Total: {{ $examPackage->questions->count() }})</h3>
                 <div class="card-tools">
-                    <a href="{{ route('admin.exam_package.show', $examPackage->id) }}" class="btn btn-primary btn-sm">
+                    <a href="{{ route($baseRoute . '.show', $examPackage->id) }}" class="btn btn-primary btn-sm">
                         <i class="fas fa-edit"></i> Edit Soal
                     </a>
-                    <a href="{{ route('admin.exam_package.index') }}" class="btn btn-default btn-sm">Kembali</a>
+                    <a href="{{ route($baseRoute . '.index') }}" class="btn btn-default btn-sm">Kembali</a>
                 </div>
             </div>
             <div class="card-body">
@@ -101,7 +101,7 @@
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        @foreach($question->options as $option)
+                                        @foreach($question->matchingPairs() as $option)
                                             <tr>
                                                 <td>{!! $option->content !!}</td>
                                                 <td class="text-success font-weight-bold">{!! $option->match_content !!}</td>

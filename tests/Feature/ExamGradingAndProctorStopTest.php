@@ -628,4 +628,111 @@ class ExamGradingAndProctorStopTest extends TestCase
             ->get(route('student.history.show', $attempt->id))
             ->assertOk()->assertSee('Menjodohkan')->assertSee('Jakarta');
     }
+
+    public function test_student_matching_distractors_and_cleared_answers_behave_cleanly(): void
+    {
+        $question = Question::create([
+            'subject_id' => $this->subject->id,
+            'content' => '<p>Jodohkan warna buah</p>',
+            'type' => 'matching',
+            'difficulty' => 'easy',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $optA = QuestionOption::create([
+            'question_id' => $question->id,
+            'content' => '<p>Apel</p>',
+            'match_content' => '<p>Merah</p>',
+            'is_correct' => true,
+        ]);
+        $optB = QuestionOption::create([
+            'question_id' => $question->id,
+            'content' => '<p>Pisang</p>',
+            'match_content' => '<p>Kuning</p>',
+            'is_correct' => true,
+        ]);
+        // Distractor option on the right column only
+        QuestionOption::create([
+            'question_id' => $question->id,
+            'content' => '',
+            'match_content' => '<p>Ungu Pengecoh</p>',
+            'is_correct' => false,
+        ]);
+
+        $package = ExamPackage::create([
+            'subject_id' => $this->subject->id,
+            'name' => 'Paket Distractor',
+            'created_by' => $this->admin->id,
+        ]);
+        $package->questions()->attach($question->id);
+
+        $session = ExamSession::create([
+            'title' => 'Ujian Distractor',
+            'subject_id' => $this->subject->id,
+            'exam_package_id' => $package->id,
+            'start_time' => now()->subMinutes(5),
+            'end_time' => now()->addMinutes(55),
+            'duration' => 60,
+            'is_active' => true,
+            'show_score' => true,
+            'token' => 'DIST1',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $this->actingAs($this->student, 'student')
+            ->post(route('student.exam.start', $session->id), ['token' => 'DIST1'])
+            ->assertRedirect(route('student.exam.show', $session->id));
+
+        // 1. Select an answer, then clear all dropdowns back to empty
+        $this->actingAs($this->student, 'student')
+            ->postJson(route('student.exam.store_answer'), [
+                'exam_session_id' => $session->id,
+                'question_id' => $question->id,
+                'type' => 'matching',
+                'complex_answer' => [$optA->id => $optA->id],
+            ])->assertOk();
+
+        $this->actingAs($this->student, 'student')
+            ->postJson(route('student.exam.store_answer'), [
+                'exam_session_id' => $session->id,
+                'question_id' => $question->id,
+                'type' => 'matching',
+                'complex_answer' => [],
+            ])->assertOk();
+
+        $attempt = ExamAttempt::where('exam_session_id', $session->id)->firstOrFail();
+        $saved = ExamAnswer::where('exam_attempt_id', $attempt->id)->firstOrFail();
+        $this->assertNull($saved->answer_text);
+        $this->assertFalse($saved->hasSubstantiveAnswer('matching'));
+
+        // Exam page reload should NOT mark nav-1 as answered
+        $examPage = $this->actingAs($this->student, 'student')
+            ->get(route('student.exam.show', $session->id))
+            ->assertOk();
+        $examPage->assertDontSee('class="nav-item-btn answered" id="nav-1"', false);
+        // Right dropdown still shows distractor choice for student
+        $examPage->assertSee('Ungu Pengecoh');
+
+        // 2. Answer properly and finish -> history review should NOT render distractor as an empty premis row
+        $this->actingAs($this->student, 'student')
+            ->postJson(route('student.exam.store_answer'), [
+                'exam_session_id' => $session->id,
+                'question_id' => $question->id,
+                'type' => 'matching',
+                'complex_answer' => [
+                    $optA->id => $optA->id,
+                    $optB->id => $optB->id,
+                ],
+            ])->assertOk();
+
+        $this->actingAs($this->student, 'student')
+            ->post(route('student.exam.finish', $session->id))
+            ->assertRedirect(route('student.dashboard'));
+
+        $historyPage = $this->actingAs($this->student, 'student')
+            ->get(route('student.history.show', $attempt->id))
+            ->assertOk();
+        $historyPage->assertSee('Merah')->assertSee('Kuning');
+        $historyPage->assertDontSee('Ungu Pengecoh');
+    }
 }

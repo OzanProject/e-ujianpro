@@ -233,13 +233,25 @@ class ExamController extends Controller
             $data['is_correct'] = $option ? (bool) $option->is_correct : false;
         }
 
-        // Multiple choice complex dan boolean grid.
+        // Multiple choice complex, boolean grid, dan matching.
         if ($request->has('complex_answer')) {
             $complexAnswer = $request->complex_answer;
 
-            $data['answer_text'] = is_array($complexAnswer) || is_object($complexAnswer)
-                ? json_encode($complexAnswer)
-                : $complexAnswer;
+            if (is_array($complexAnswer)) {
+                $filtered = array_filter($complexAnswer, fn ($v) => $v !== null && trim((string) $v) !== '');
+                $data['answer_text'] = count($filtered) > 0 ? json_encode($complexAnswer) : null;
+            } elseif (is_object($complexAnswer)) {
+                $arr = (array) $complexAnswer;
+                $filtered = array_filter($arr, fn ($v) => $v !== null && trim((string) $v) !== '');
+                $data['answer_text'] = count($filtered) > 0 ? json_encode($complexAnswer) : null;
+            } else {
+                $trimmed = trim((string) $complexAnswer);
+                $data['answer_text'] = ($trimmed === '' || $trimmed === '[]' || $trimmed === '{}') ? null : $complexAnswer;
+            }
+
+            if ($data['answer_text'] === null) {
+                $data['is_correct'] = false;
+            }
 
             $data['question_option_id'] = null;
         }
@@ -251,8 +263,9 @@ class ExamController extends Controller
 
         // Essay / fallback answer text.
         if ($request->has('essay_answer') || $request->has('answer_text')) {
-            if (!isset($data['answer_text'])) {
-                $data['answer_text'] = $request->input('essay_answer') ?? $request->input('answer_text');
+            if (!array_key_exists('answer_text', $data)) {
+                $rawText = $request->input('essay_answer') ?? $request->input('answer_text');
+                $data['answer_text'] = trim((string) $rawText) !== '' ? $rawText : null;
             }
         }
 

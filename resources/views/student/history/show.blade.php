@@ -491,8 +491,13 @@
                                                                     $matchAnswers = json_decode($answerText, true);
                                                                     if (!is_array($matchAnswers)) $matchAnswers = [];
                                                                     $optionsById = $question->options->keyBy('id');
+                                                                    $matchingPairs = $question->matchingPairs();
+                                                                    $hasChosenPair = collect($matchingPairs)->contains(function ($pair) use ($matchAnswers) {
+                                                                        $val = $matchAnswers[$pair->id] ?? null;
+                                                                        return $val !== null && trim((string) $val) !== '';
+                                                                    });
                                                                 @endphp
-                                                                @if(count($matchAnswers))
+                                                                @if($hasChosenPair)
                                                                     <div class="table-responsive">
                                                                         <table class="table table-sm table-bordered bg-white mb-0">
                                                                             <thead>
@@ -502,7 +507,7 @@
                                                                                 </tr>
                                                                             </thead>
                                                                             <tbody>
-                                                                                @foreach($question->options as $matchOption)
+                                                                                @foreach($matchingPairs as $matchOption)
                                                                                     @php
                                                                                         $chosenId = $matchAnswers[$matchOption->id] ?? null;
                                                                                         $chosenOpt = $chosenId ? $optionsById->get((int) $chosenId) : null;
@@ -588,7 +593,7 @@
                                                                         </tr>
                                                                     </thead>
                                                                     <tbody>
-                                                                        @foreach($question->options as $matchOption)
+                                                                        @foreach($question->matchingPairs() as $matchOption)
                                                                             <tr>
                                                                                 <td class="result-html">{!! $matchOption->content !!}</td>
                                                                                 <td class="result-html font-weight-bold text-success">{!! $matchOption->match_content !!}</td>

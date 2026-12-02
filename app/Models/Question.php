@@ -50,6 +50,18 @@ class Question extends Model
         return $this->hasMany(QuestionOption::class);
     }
 
+    /**
+     * Valid premis-pasangan pairs for matching questions (excluding distractor-only choices).
+     */
+    public function matchingPairs()
+    {
+        return $this->options->filter(function ($opt) {
+            return $opt->is_correct
+                && trim(strip_tags((string) $opt->content)) !== ''
+                && trim(strip_tags((string) $opt->match_content)) !== '';
+        })->values();
+    }
+
     public function examPackages()
     {
         return $this->belongsToMany(ExamPackage::class, 'exam_package_question');

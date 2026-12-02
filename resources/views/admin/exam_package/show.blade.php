@@ -13,7 +13,7 @@
                     <p class="text-xs mb-0 opacity-75">Pilih atau ubah soal yang akan dimasukkan ke dalam paket: <strong>{{ $examPackage->name }}</strong></p>
                 </div>
                 <div>
-                    <a href="{{ route('admin.exam_package.index') }}" class="btn btn-light btn-sm rounded-pill font-weight-bold text-dark px-3 shadow-sm">
+                    <a href="{{ route($baseRoute . '.index') }}" class="btn btn-light btn-sm rounded-pill font-weight-bold text-dark px-3 shadow-sm">
                         <i class="fas fa-arrow-left mr-1"></i> Kembali
                     </a>
                 </div>
@@ -34,7 +34,7 @@
                                 <h6 class="m-0 font-weight-bold text-primary"><i class="fas fa-random mr-2"></i> Generate Soal Otomatis</h6>
                             </div>
                             <div class="card-body p-4">
-                                <form action="{{ route('admin.exam_package.random', $examPackage->id) }}" method="POST">
+                                <form action="{{ route($baseRoute . '.random', $examPackage->id) }}" method="POST">
                                     @csrf
                                     <div class="row">
                                         <div class="col-md-6 form-group mb-3">
@@ -78,8 +78,16 @@
                     <div class="card-header bg-white border-bottom-0 p-4">
                         <div class="d-flex justify-content-between align-items-center flex-wrap">
                             <h6 class="m-0 font-weight-bold text-dark"><i class="fas fa-list-ul mr-2 text-primary"></i> Daftar Soal Tersedia</h6>
-                            <form action="{{ route('admin.exam_package.show', $examPackage->id) }}" method="GET" class="mt-2 mt-md-0 d-flex flex-wrap align-items-center gap-2">
-                                <select name="tag_id" class="form-control form-control-sm rounded-pill bg-light border-0 px-3 shadow-sm mr-2" style="width: 200px;" onchange="this.form.submit()">
+                            <form action="{{ route($baseRoute . '.show', $examPackage->id) }}" method="GET" class="mt-2 mt-md-0 d-flex flex-wrap align-items-center gap-2">
+                                <select name="type" class="form-control form-control-sm rounded-pill bg-light border-0 px-3 shadow-sm mr-2" style="width: 170px;" onchange="this.form.submit()">
+                                    <option value="">Semua Tipe</option>
+                                    <option value="multiple_choice" {{ request('type') === 'multiple_choice' ? 'selected' : '' }}>PG Tunggal</option>
+                                    <option value="multiple_choice_complex" {{ request('type') === 'multiple_choice_complex' ? 'selected' : '' }}>PG Kompleks</option>
+                                    <option value="boolean_grid" {{ request('type') === 'boolean_grid' ? 'selected' : '' }}>Benar / Salah</option>
+                                    <option value="matching" {{ request('type') === 'matching' ? 'selected' : '' }}>Menjodohkan</option>
+                                    <option value="essay" {{ request('type') === 'essay' ? 'selected' : '' }}>Esai / Uraian</option>
+                                </select>
+                                <select name="tag_id" class="form-control form-control-sm rounded-pill bg-light border-0 px-3 shadow-sm mr-2" style="width: 190px;" onchange="this.form.submit()">
                                     <option value="">Semua Tag</option>
                                     <option value="untagged" {{ request('tag_id') === 'untagged' ? 'selected' : '' }}>-- Belum Punya Tag --</option>
                                     @foreach($tags as $tag)
@@ -88,7 +96,7 @@
                                         </option>
                                     @endforeach
                                 </select>
-                                <div class="input-group input-group-sm rounded-pill shadow-sm overflow-hidden" style="width: 250px;">
+                                <div class="input-group input-group-sm rounded-pill shadow-sm overflow-hidden" style="width: 240px;">
                                     <input type="text" name="q" class="form-control border-0 bg-light" placeholder="Cari isi soal..." value="{{ request('q') }}">
                                     <div class="input-group-append">
                                         <button class="btn btn-primary border-0 px-3" type="submit"><i class="fas fa-search"></i></button>
@@ -98,8 +106,9 @@
                         </div>
                     </div>
 
-                    <form action="{{ route('admin.exam_package.assign', $examPackage->id) }}" method="POST">
+                    <form action="{{ route($baseRoute . '.assign', $examPackage->id) }}" method="POST">
                         @csrf
+                        <input type="hidden" name="has_visible_scope" value="1">
                         <div class="card-body p-0">
                             <div class="table-responsive" style="max-height: 600px; overflow-y: auto;">
                                 <table class="table table-hover table-striped text-nowrap mb-0 align-middle">
@@ -120,6 +129,7 @@
                                         @forelse($questions as $question)
                                             <tr class="border-bottom">
                                                 <td class="text-center px-4 py-3 align-middle">
+                                                    <input type="hidden" name="visible_question_ids[]" value="{{ $question->id }}">
                                                     <div class="custom-control custom-checkbox">
                                                         <input type="checkbox" class="custom-control-input question-check" id="q_{{ $question->id }}" name="questions[]" value="{{ $question->id }}" {{ $examPackage->questions->contains($question->id) ? 'checked' : '' }}>
                                                         <label class="custom-control-label" for="q_{{ $question->id }}"></label>
@@ -153,7 +163,7 @@
                                                     @elseif($question->type == 'boolean_grid')
                                                         <span class="text-xs font-weight-bold text-success"><i class="fas fa-th-list mr-1"></i> {{ $question->options->count() }} Baris</span>
                                                     @elseif($question->type == 'matching')
-                                                        <span class="text-xs font-weight-bold text-primary"><i class="fas fa-exchange-alt mr-1"></i> {{ $question->options->count() }} Pasangan</span>
+                                                        <span class="text-xs font-weight-bold text-primary"><i class="fas fa-exchange-alt mr-1"></i> {{ $question->matchingPairs()->count() }} Pasangan</span>
                                                     @else
                                                         <span class="text-xs text-muted">-</span>
                                                     @endif

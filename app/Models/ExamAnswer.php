@@ -35,4 +35,35 @@ class ExamAnswer extends Model
     {
         return $this->belongsTo(QuestionOption::class, 'question_option_id');
     }
+
+    /**
+     * Determine whether this answer contains an actual non-empty response.
+     */
+    public function hasSubstantiveAnswer(?string $questionType = null): bool
+    {
+        if ($this->question_option_id) {
+            return true;
+        }
+
+        $text = trim((string) $this->answer_text);
+        if ($text === '' || $text === '[]' || $text === '{}') {
+            return false;
+        }
+
+        $type = $questionType ?? ($this->relationLoaded('question') ? $this->question?->type : null);
+        if (in_array($type, ['multiple_choice_complex', 'boolean_grid', 'matching'], true)) {
+            $decoded = json_decode($text, true);
+            if (is_array($decoded)) {
+                foreach ($decoded as $val) {
+                    if ($val !== null && trim((string) $val) !== '') {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+        }
+
+        return true;
+    }
 }

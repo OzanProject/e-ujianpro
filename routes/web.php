@@ -197,6 +197,7 @@ Route::middleware(['auth', 'role:pengajar'])->prefix('pengajar')->name('pengajar
     Route::resource('exam_package', \App\Http\Controllers\Admin\ExamPackageController::class);
     Route::post('exam_package/{exam_package}/assign', [\App\Http\Controllers\Admin\ExamPackageController::class, 'assignQuestions'])->name('exam_package.assign');
     Route::post('exam_package/{exam_package}/random', [\App\Http\Controllers\Admin\ExamPackageController::class, 'generateRandomQuestions'])->name('exam_package.random');
+    Route::post('exam_package/{exam_package}/sync-all', [\App\Http\Controllers\Admin\ExamPackageController::class, 'syncAll'])->name('exam_package.sync_all');
     Route::get('exam_package/{exam_package}/preview', [\App\Http\Controllers\Admin\ExamPackageController::class, 'preview'])->name('exam_package.preview');
 
     // Exam Sessions & Monitoring

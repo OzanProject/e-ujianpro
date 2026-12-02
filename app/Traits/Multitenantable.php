@@ -30,7 +30,7 @@ trait Multitenantable
             });
 
             static::addGlobalScope('created_by', function (Builder $builder) use ($institutionId) {
-                $builder->where('created_by', $institutionId);
+                $builder->where($builder->qualifyColumn('created_by'), $institutionId);
             });
         }
     }

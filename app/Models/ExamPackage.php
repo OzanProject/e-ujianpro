@@ -21,4 +21,9 @@ class ExamPackage extends Model
     {
         return $this->belongsToMany(Question::class, 'exam_package_question');
     }
+
+    public function examSessions()
+    {
+        return $this->hasMany(ExamSession::class);
+    }
 }

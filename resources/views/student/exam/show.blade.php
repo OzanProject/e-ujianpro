@@ -510,11 +510,7 @@
                                             if (!is_array($savedMatching)) {
                                                 $savedMatching = [];
                                             }
-                                            $pairOptions = $question->options->filter(function ($opt) {
-                                                return $opt->is_correct
-                                                    && trim(strip_tags((string) $opt->content)) !== ''
-                                                    && trim(strip_tags((string) $opt->match_content)) !== '';
-                                            })->values();
+                                            $pairOptions = $question->matchingPairs();
 
                                             // Deterministic shuffle per attempt & question so refresh preserves option order
                                             $rightChoices = $question->options->filter(function ($opt) {
@@ -622,9 +618,10 @@
                                 $ans = $savedAnswers->get($question->id);
                                 $statusClass = '';
                                 if ($ans) {
-                                    $statusClass = 'answered';
                                     if ($ans->is_doubtful) {
                                         $statusClass = 'doubtful';
+                                    } elseif ($ans->hasSubstantiveAnswer($question->type)) {
+                                        $statusClass = 'answered';
                                     }
                                 }
                             @endphp

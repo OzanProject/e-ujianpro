@@ -47,16 +47,17 @@ class HistoryController extends Controller
 
         foreach ($allAnswers as $ans) {
             $questionType = $ans->question->type ?? 'multiple_choice';
+            $hasAnswer = $ans->hasSubstantiveAnswer($questionType);
 
             if ($questionType === 'essay') {
-                if ($ans->answer_text) {
+                if ($hasAnswer) {
                     $stats['essay']++;
                 } else {
                     $stats['empty']++;
                 }
             } else {
-                // Objective types (PG Tunggal, PG Kompleks, Benar/Salah)
-                if ($ans->question_option_id || $ans->answer_text) {
+                // Objective types (PG Tunggal, PG Kompleks, Benar/Salah, Menjodohkan)
+                if ($hasAnswer) {
                     if ($ans->is_correct) {
                         $stats['correct']++;
                     } else {
