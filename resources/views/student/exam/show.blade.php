@@ -504,6 +504,65 @@
                                                 </table>
                                             </div>
                                         </div>
+                                    @elseif($question->type == 'matching')
+                                        @php
+                                            $savedMatching = $savedAnswer && $savedAnswer->answer_text ? json_decode($savedAnswer->answer_text, true) : [];
+                                            if (!is_array($savedMatching)) {
+                                                $savedMatching = [];
+                                            }
+                                            $pairOptions = $question->options->filter(function ($opt) {
+                                                return $opt->is_correct
+                                                    && trim(strip_tags((string) $opt->content)) !== ''
+                                                    && trim(strip_tags((string) $opt->match_content)) !== '';
+                                            })->values();
+
+                                            // Deterministic shuffle per attempt & question so refresh preserves option order
+                                            $rightChoices = $question->options->filter(function ($opt) {
+                                                return trim(strip_tags((string) $opt->match_content)) !== '';
+                                            })->sortBy(function ($opt) use ($attempt, $question) {
+                                                return crc32($attempt->id . '-' . $question->id . '-' . $opt->id);
+                                            })->values();
+                                        @endphp
+                                        <div class="options-group">
+                                            <div class="alert bg-indigo-50 border border-indigo-200 text-indigo-800 rounded-lg mb-3 py-2 px-3 text-sm">
+                                                <i class="fas fa-exchange-alt mr-1"></i> Pilih pasangan yang paling tepat di sebelah kanan untuk setiap pernyataan di sebelah kiri.
+                                            </div>
+                                            <div class="table-responsive bg-white rounded-lg border shadow-sm">
+                                                <table class="table table-borderless mb-0">
+                                                    <thead class="bg-light border-bottom">
+                                                        <tr>
+                                                            <th class="py-3 px-4 font-weight-bold text-dark" style="width: 50%;">Premis / Pernyataan</th>
+                                                            <th class="py-3 px-4 font-weight-bold text-dark" style="width: 50%;">Pasangan Jawaban</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody>
+                                                        @foreach($pairOptions as $option)
+                                                            @php
+                                                                $selectedMatchId = array_key_exists($option->id, $savedMatching) ? (string) $savedMatching[$option->id] : '';
+                                                            @endphp
+                                                            <tr class="border-bottom">
+                                                                <td class="py-3 px-4 align-middle font-weight-medium">
+                                                                    {!! $option->content !!}
+                                                                </td>
+                                                                <td class="py-3 px-4 align-middle">
+                                                                    <select class="form-control answer-matching"
+                                                                        data-question-id="{{ $question->id }}"
+                                                                        data-option-id="{{ $option->id }}"
+                                                                        data-index="{{ $index + 1 }}">
+                                                                        <option value="">-- Pilih Pasangan --</option>
+                                                                        @foreach($rightChoices as $choice)
+                                                                            <option value="{{ $choice->id }}" {{ $selectedMatchId === (string) $choice->id ? 'selected' : '' }}>
+                                                                                {{ trim(strip_tags((string) $choice->match_content)) }}
+                                                                            </option>
+                                                                        @endforeach
+                                                                    </select>
+                                                                </td>
+                                                            </tr>
+                                                        @endforeach
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        </div>
                                     @else
                                         {{-- multiple_choice --}}
                                         <div class="options-group">
@@ -741,7 +800,7 @@
 
                 if (type === 'multiple_choice') {
                     payload.option_id = answer;
-                } else if (type === 'multiple_choice_complex' || type === 'boolean_grid') {
+                } else if (type === 'multiple_choice_complex' || type === 'boolean_grid' || type === 'matching') {
                     payload.complex_answer = answer;
                 } else {
                     payload.essay_answer = answer;
@@ -799,6 +858,26 @@
                     const navBtn = document.getElementById('nav-' + index);
                     if (navBtn && Object.keys(gridAnswers).length > 0) navBtn.classList.add('answered');
                     saveAnswer(questionId, gridAnswers, 'boolean_grid');
+                    updateAnswerProgress();
+                });
+            });
+
+            document.querySelectorAll('.answer-matching').forEach(item => {
+                item.addEventListener('change', event => {
+                    const questionId = event.target.getAttribute('data-question-id');
+                    const index = event.target.getAttribute('data-index');
+                    const selects = document.querySelectorAll(`select.answer-matching[data-question-id="${questionId}"]`);
+                    const matchingAnswers = {};
+                    selects.forEach(sel => {
+                        if (sel.value !== '') {
+                            matchingAnswers[sel.getAttribute('data-option-id')] = sel.value;
+                        }
+                    });
+                    const navBtn = document.getElementById('nav-' + index);
+                    if (navBtn) {
+                        Object.keys(matchingAnswers).length > 0 ? navBtn.classList.add('answered') : navBtn.classList.remove('answered');
+                    }
+                    saveAnswer(questionId, matchingAnswers, 'matching');
                     updateAnswerProgress();
                 });
             });

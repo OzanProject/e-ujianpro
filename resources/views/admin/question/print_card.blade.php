@@ -155,6 +155,8 @@
                 $kunci = implode(', ', $corrects);
             } elseif ($question->type === 'boolean_grid') {
                 $kunci = 'Sesuai Pernyataan';
+            } elseif ($question->type === 'matching') {
+                $kunci = 'Pasangan Kiri-Kanan';
             } elseif ($question->type === 'essay') {
                 $kunci = 'Uraian/Esai';
             }
@@ -236,6 +238,19 @@
                                         <td>{!! $option->content !!}</td>
                                         <td align="center">{!! $option->is_correct ? '<strong>✓</strong>' : '' !!}</td>
                                         <td align="center">{!! !$option->is_correct ? '<strong>✓</strong>' : '' !!}</td>
+                                    </tr>
+                                    @endforeach
+                                </table>
+                            @elseif($question->type === 'matching')
+                                <table width="100%" border="1" cellpadding="5" style="border-collapse: collapse; margin-top:10px;">
+                                    <tr>
+                                        <th width="50%" style="background:#f0f0f0;">Premis (Sisi Kiri)</th>
+                                        <th width="50%" style="background:#f0f0f0;">Pasangan (Sisi Kanan)</th>
+                                    </tr>
+                                    @foreach($question->options as $option)
+                                    <tr>
+                                        <td>{!! $option->content !!}</td>
+                                        <td><strong>{!! $option->match_content !!}</strong></td>
                                     </tr>
                                     @endforeach
                                 </table>

@@ -62,6 +62,7 @@
                                         <option value="multiple_choice" {{ old('type') == 'multiple_choice' ? 'selected' : '' }}>Pilihan Ganda Tunggal</option>
                                         <option value="multiple_choice_complex" {{ old('type') == 'multiple_choice_complex' ? 'selected' : '' }}>Pilihan Ganda Kompleks (Banyak Jawaban Benar)</option>
                                         <option value="boolean_grid" {{ old('type') == 'boolean_grid' ? 'selected' : '' }}>Soal Kategori (Benar/Salah)</option>
+                                        <option value="matching" {{ old('type') == 'matching' ? 'selected' : '' }}>Menjodohkan (Pasangan Kiri - Kanan)</option>
                                         <option value="essay" {{ old('type') == 'essay' ? 'selected' : '' }}>Essay / Uraian</option>
                                     </select>
                                 </div>
@@ -160,6 +161,46 @@
                                         </div>
                                     @endforeach
                                 </div>
+
+                                <div id="options-matching" class="options-group" style="display: none;">
+                                    <div class="d-flex justify-content-between align-items-center mb-3">
+                                        <h6 class="font-weight-bold text-dark mb-0">Pasangan Menjodohkan</h6>
+                                        <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-3" id="add-matching-row">
+                                            <i class="fas fa-plus mr-1"></i> Tambah Pasangan
+                                        </button>
+                                    </div>
+                                    <div class="alert alert-info border-0 text-sm mb-3">
+                                        Isi pernyataan di sisi kiri dan pasangan benarnya di sisi kanan. Saat ujian, pilihan sisi kanan akan diacak otomatis oleh sistem.
+                                    </div>
+                                    <div id="matching-rows-container">
+                                        @php
+                                            $oldMatching = old('options_matching', [
+                                                ['left' => '', 'right' => ''],
+                                                ['left' => '', 'right' => ''],
+                                                ['left' => '', 'right' => ''],
+                                                ['left' => '', 'right' => ''],
+                                            ]);
+                                        @endphp
+                                        @foreach($oldMatching as $key => $pair)
+                                            <div class="option-row matching-row mb-3 p-3 rounded-lg border bg-light-gray shadow-xs" data-index="{{ $key }}">
+                                                <div class="d-flex justify-content-between align-items-center mb-2">
+                                                    <span class="font-weight-bold text-primary matching-row-label">Pasangan #{{ $loop->iteration }}</span>
+                                                    <button type="button" class="btn btn-xs btn-outline-danger remove-matching-row"><i class="fas fa-times"></i> Hapus</button>
+                                                </div>
+                                                <div class="row">
+                                                    <div class="col-md-6 mb-2 mb-md-0">
+                                                        <label class="text-xs font-weight-bold text-muted">Sisi Kiri (Premis / Pertanyaan)</label>
+                                                        <textarea name="options_matching[{{ $key }}][left]" class="form-control" rows="2" placeholder="Contoh: Ibu Kota Indonesia">{{ $pair['left'] ?? '' }}</textarea>
+                                                    </div>
+                                                    <div class="col-md-6">
+                                                        <label class="text-xs font-weight-bold text-muted">Sisi Kanan (Pasangan Benar)</label>
+                                                        <textarea name="options_matching[{{ $key }}][right]" class="form-control" rows="2" placeholder="Contoh: Jakarta">{{ $pair['right'] ?? '' }}</textarea>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        @endforeach
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -240,7 +281,44 @@
                 $('#options-complex').fadeIn();
             } else if($(this).val() == 'boolean_grid') {
                 $('#options-grid').fadeIn();
+            } else if($(this).val() == 'matching') {
+                $('#options-matching').fadeIn();
             }
+        });
+
+        let matchingIndex = {{ count($oldMatching ?? []) }};
+        $('#add-matching-row').on('click', function() {
+            const rowHtml = `
+                <div class="option-row matching-row mb-3 p-3 rounded-lg border bg-light-gray shadow-xs" data-index="${matchingIndex}">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="font-weight-bold text-primary matching-row-label">Pasangan #${$('#matching-rows-container .matching-row').length + 1}</span>
+                        <button type="button" class="btn btn-xs btn-outline-danger remove-matching-row"><i class="fas fa-times"></i> Hapus</button>
+                    </div>
+                    <div class="row">
+                        <div class="col-md-6 mb-2 mb-md-0">
+                            <label class="text-xs font-weight-bold text-muted">Sisi Kiri (Premis / Pertanyaan)</label>
+                            <textarea name="options_matching[${matchingIndex}][left]" class="form-control" rows="2" placeholder="Sisi kiri..."></textarea>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="text-xs font-weight-bold text-muted">Sisi Kanan (Pasangan Benar)</label>
+                            <textarea name="options_matching[${matchingIndex}][right]" class="form-control" rows="2" placeholder="Pasangan benar..."></textarea>
+                        </div>
+                    </div>
+                </div>
+            `;
+            $('#matching-rows-container').append(rowHtml);
+            matchingIndex++;
+        });
+
+        $(document).on('click', '.remove-matching-row', function() {
+            if ($('#matching-rows-container .matching-row').length <= 2) {
+                alert('Minimal harus ada 2 pasangan untuk soal menjodohkan.');
+                return;
+            }
+            $(this).closest('.matching-row').remove();
+            $('#matching-rows-container .matching-row-label').each(function(idx) {
+                $(this).text('Pasangan #' + (idx + 1));
+            });
         });
 
         // Initialize display

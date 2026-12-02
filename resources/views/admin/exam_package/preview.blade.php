@@ -90,6 +90,27 @@
                                 </table>
                             </div>
 
+                        {{-- Menjodohkan --}}
+                        @elseif($question->type == 'matching')
+                            <div class="ml-4">
+                                <table class="table table-sm table-bordered mt-2" style="max-width: 650px;">
+                                    <thead class="bg-light">
+                                        <tr>
+                                            <th width="50%">Premis (Sisi Kiri)</th>
+                                            <th width="50%">Pasangan Benar (Sisi Kanan)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach($question->options as $option)
+                                            <tr>
+                                                <td>{!! $option->content !!}</td>
+                                                <td class="text-success font-weight-bold">{!! $option->match_content !!}</td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+
                         {{-- Esai / Uraian --}}
                         @else
                             <div class="ml-4">

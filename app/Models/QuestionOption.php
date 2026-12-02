@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class QuestionOption extends Model
 {
-    protected $fillable = ['question_id', 'content', 'is_correct'];
+    protected $fillable = ['question_id', 'content', 'match_content', 'is_correct'];
 
     public function question()
     {

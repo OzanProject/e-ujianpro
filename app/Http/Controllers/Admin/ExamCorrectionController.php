@@ -99,53 +99,88 @@ class ExamCorrectionController extends Controller
     public function edit($attemptId)
     {
         $user = auth()->user();
-        $attempt = ExamAttempt::with([
-            'student', 
-            'examSession.subject', 
-            'answers.question.options', 
-            'answers.option'
+        $attempt = ExamAttempt::withoutGlobalScope('created_by')->with([
+            'student',
+            'examSession.subject',
+            'examSession.examPackage',
+            'answers' => fn($q) => $q->withoutGlobalScope('created_by'),
+            'answers.question' => fn($q) => $q->withoutGlobalScope('created_by'),
+            'answers.question.options',
+            'answers.option',
         ])->findOrFail($attemptId);
-        
-        // Security Check
-        if ($user->role === 'pengajar' && !$user->subjects->contains($attempt->examSession->subject_id)) {
-            abort(403, 'Akses Ditolak.');
-        }
+
+        $this->authorizeAttemptAccess($user, $attempt);
+
+        $session = $attempt->examSession;
+        $totalQuestions = $session->exam_package_id
+            ? $session->examPackage->questions()->withoutGlobalScope('created_by')->count()
+            : \App\Models\Question::withoutGlobalScope('created_by')->where('subject_id', $session->subject_id)->count();
+
+        $essayScore = (float) $attempt->answers
+            ->filter(fn($ans) => $ans->question && $ans->question->type === 'essay')
+            ->sum('score');
+
+        $objectiveScore = max(0.0, (float) ($attempt->score ?? 0) - $essayScore);
 
         $baseRoute = $this->getBaseRoute();
-        return view('admin.correction.edit', compact('attempt', 'baseRoute'));
+        return view('admin.correction.edit', compact('attempt', 'baseRoute', 'totalQuestions', 'objectiveScore', 'essayScore'));
     }
 
     public function update(Request $request, $attemptId)
     {
-        $attempt = ExamAttempt::with(['examSession'])->findOrFail($attemptId);
+        $attempt = ExamAttempt::withoutGlobalScope('created_by')
+            ->with(['examSession.subject'])
+            ->findOrFail($attemptId);
         $user = auth()->user();
 
-        // Security Check
-        if ($user->role === 'pengajar' && !$user->subjects->contains($attempt->examSession->subject_id)) {
-            abort(403, 'Akses Ditolak.');
-        }
-        
+        $this->authorizeAttemptAccess($user, $attempt);
+
         $request->validate([
-            'scores' => 'array',
-            'scores.*' => 'numeric|min:0',
+            'scores' => 'nullable|array',
+            'scores.*' => 'nullable|numeric|min:0',
         ]);
 
-        if($request->scores) {
+        if ($request->filled('scores')) {
             foreach ($request->scores as $answerId => $score) {
-                $answer = $attempt->answers()->find($answerId);
-                if ($answer) {
-                    $answer->score = $score;
+                $answer = $attempt->answers()
+                    ->withoutGlobalScope('created_by')
+                    ->with(['question' => fn($q) => $q->withoutGlobalScope('created_by')])
+                    ->find($answerId);
+
+                if ($answer && $answer->question && $answer->question->type === 'essay') {
+                    $numericScore = (float) ($score ?? 0);
+                    $answer->score = $numericScore;
+                    $answer->is_correct = $numericScore > 0;
                     $answer->save();
                 }
             }
         }
 
-        // Recalculate Total Score
-        $totalScore = $attempt->answers()->sum('score');
-        $attempt->score = $totalScore;
-        $attempt->save();
+        // Recalculate unified score (Objective auto-grade + Essay manual scores)
+        $examService = new \App\Services\ExamService();
+        $totalScore = $examService->gradeAttempt($attempt);
 
         return redirect()->route($this->getBaseRoute() . '.show', $attempt->exam_session_id)
-                         ->with('success', 'Nilai berhasil disimpan. Total Skor: ' . $totalScore);
+                         ->with('success', 'Nilai berhasil disimpan. Total Skor: ' . number_format($totalScore, 2));
+    }
+
+    private function authorizeAttemptAccess($user, ExamAttempt $attempt): void
+    {
+        if ($user->role === 'super_admin') {
+            return;
+        }
+
+        if ($user->role === 'pengajar') {
+            if (!$user->subjects->contains($attempt->examSession->subject_id)) {
+                abort(403, 'Akses Ditolak.');
+            }
+            return;
+        }
+
+        $institutionId = $user->getInstitutionId();
+        $subjectOwnerId = $attempt->examSession->subject->created_by ?? null;
+        if ($subjectOwnerId && (int) $subjectOwnerId !== (int) $institutionId) {
+            abort(403, 'Akses Ditolak.');
+        }
     }
 }

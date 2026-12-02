@@ -11,10 +11,14 @@ use Maatwebsite\Excel\Concerns\WithHeadingRow;
 class QuestionsImport implements ToCollection, WithHeadingRow
 {
     protected $subjectId;
+    protected array $imageMap = [];
+    public int $importedCount = 0;
+    public array $errors = [];
 
-    public function __construct($subjectId)
+    public function __construct($subjectId, array $imageMap = [])
     {
         $this->subjectId = $subjectId;
+        $this->imageMap = $imageMap;
     }
 
     public function headingRow(): int
@@ -42,6 +46,8 @@ class QuestionsImport implements ToCollection, WithHeadingRow
                             $type = 'multiple_choice_complex';
                         } elseif (in_array($inputType, ['boolean_grid'])) {
                             $type = 'boolean_grid';
+                        } elseif (in_array($inputType, ['matching', 'menjodohkan'])) {
+                            $type = 'matching';
                         }
                     }
 
@@ -56,12 +62,13 @@ class QuestionsImport implements ToCollection, WithHeadingRow
 
                     // Auto Create Reading Text (Petunjuk/Bacaan)
                     $readingTextId = null;
-                    if (isset($row['petunjuk_bacaan']) && !empty(trim($row['petunjuk_bacaan']))) {
+                    if (isset($row['petunjuk_bacaan']) && !empty(trim((string) $row['petunjuk_bacaan']))) {
                         $rt = \App\Models\ReadingText::create([
                             'subject_id' => $this->subjectId,
                             'title' => 'Petunjuk Teks Ekstraksi Excel',
                             'code' => 'PET-XLS-' . time() . '-' . uniqid(),
-                            'content' => nl2br(trim($row['petunjuk_bacaan']))
+                            'content' => $this->resolveImages(nl2br(trim((string) $row['petunjuk_bacaan']))),
+                            'created_by' => auth()->check() ? auth()->user()->getInstitutionId() : null,
                         ]);
                         $readingTextId = $rt->id;
                     }
@@ -74,10 +81,10 @@ class QuestionsImport implements ToCollection, WithHeadingRow
                         'subject_id' => $this->subjectId,
                         'reading_text_id' => $readingTextId,
                         'question_group_id' => $questionGroupId,
-                        'content' => $row['soal'],
+                        'content' => $this->resolveImages((string) $row['soal']),
                         'type' => $type,
                         'difficulty' => $difficulty,
-                        'created_by' => auth()->id(),
+                        'created_by' => auth()->check() ? auth()->user()->getInstitutionId() : null,
                     ]);
 
                     // Handle Tags
@@ -92,13 +99,13 @@ class QuestionsImport implements ToCollection, WithHeadingRow
                     }
 
                     // Create Options
-                    if (in_array($type, ['multiple_choice', 'multiple_choice_complex', 'boolean_grid'])) {
+                    if (in_array($type, ['multiple_choice', 'multiple_choice_complex', 'boolean_grid', 'matching'])) {
                         $optionsData = [
-                            'A' => $row['opsi_a'] ?? null,
-                            'B' => $row['opsi_b'] ?? null,
-                            'C' => $row['opsi_c'] ?? null,
-                            'D' => $row['opsi_d'] ?? null,
-                            'E' => $row['opsi_e'] ?? null,
+                            'A' => isset($row['opsi_a']) ? $this->resolveImages((string) $row['opsi_a']) : null,
+                            'B' => isset($row['opsi_b']) ? $this->resolveImages((string) $row['opsi_b']) : null,
+                            'C' => isset($row['opsi_c']) ? $this->resolveImages((string) $row['opsi_c']) : null,
+                            'D' => isset($row['opsi_d']) ? $this->resolveImages((string) $row['opsi_d']) : null,
+                            'E' => isset($row['opsi_e']) ? $this->resolveImages((string) $row['opsi_e']) : null,
                         ];
 
                         $jawabanRaw = isset($row['jawaban']) ? strtoupper(trim($row['jawaban'])) : '';
@@ -140,15 +147,59 @@ class QuestionsImport implements ToCollection, WithHeadingRow
                                     $i++;
                                 }
                             }
+                        } elseif ($type === 'matching') {
+                            foreach ($optionsData as $key => $content) {
+                                if (!empty($content)) {
+                                    $separator = str_contains($content, '::') ? '::' : (str_contains($content, '=>') ? '=>' : null);
+                                    if ($separator) {
+                                        [$left, $right] = array_map('trim', explode($separator, $content, 2));
+                                        if ($left !== '' && $right !== '') {
+                                            QuestionOption::create([
+                                                'question_id' => $question->id,
+                                                'content' => $left,
+                                                'match_content' => $right,
+                                                'is_correct' => true,
+                                            ]);
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 });
+                $this->importedCount++;
             } catch (\Exception $e) {
-                // Log error or count failure? 
-                // For now, silent skip prevents crash, but logging is better.
-                // Assuming simple user experience: Skip bad rows.
-                continue; 
+                $this->errors[] = 'Baris Excel gagal diimport: ' . $e->getMessage();
+                continue;
             }
         }
+    }
+
+    private function resolveImages(string $content): string
+    {
+        if (empty($this->imageMap) || $content === '') {
+            return $content;
+        }
+
+        // Replace [IMG:filename.png] or {{filename.png}}
+        $content = preg_replace_callback('/(?:\[IMG:([^\]]+)\]|\{\{([^}]+)\}\})/i', function ($m) {
+            $rawName = trim($m[1] !== '' ? $m[1] : ($m[2] ?? ''));
+            $key = strtolower(basename(str_replace('\\', '/', $rawName)));
+            if (isset($this->imageMap[$key])) {
+                return '<br><img src="' . $this->imageMap[$key] . '" style="max-width:100%;height:auto;" class="my-2"/><br>';
+            }
+            return $m[0];
+        }, $content);
+
+        // Replace relative <img src="folder/filename.png">
+        $content = preg_replace_callback('/(<img[^>]+src=["\'])([^"\']+)(["\'][^>]*>)/i', function ($m) {
+            $key = strtolower(basename(str_replace('\\', '/', $m[2])));
+            if (isset($this->imageMap[$key])) {
+                return $m[1] . $this->imageMap[$key] . $m[3];
+            }
+            return $m[0];
+        }, $content);
+
+        return $content;
     }
 }

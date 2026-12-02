@@ -26,7 +26,7 @@ class UpdateQuestionRequest extends FormRequest
             'reading_text_id' => 'nullable|exists:reading_texts,id',
             'question_group_id' => 'nullable|exists:question_groups,id',
             'content' => 'required',
-            'type' => 'required|in:multiple_choice,multiple_choice_complex,boolean_grid,essay',
+            'type' => 'required|in:multiple_choice,multiple_choice_complex,boolean_grid,matching,essay',
             'difficulty' => 'required|in:easy,medium,hard',
             'tags' => 'nullable|string',
         ];

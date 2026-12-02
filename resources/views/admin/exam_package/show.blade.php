@@ -48,6 +48,7 @@
                                                 <option value="multiple_choice">PG Tunggal</option>
                                                 <option value="multiple_choice_complex">PG Kompleks</option>
                                                 <option value="boolean_grid">Benar / Salah</option>
+                                                <option value="matching">Menjodohkan</option>
                                                 <option value="essay">Esai / Uraian</option>
                                             </select>
                                         </div>
@@ -135,6 +136,7 @@
                                                             'multiple_choice' => ['label' => 'PG Tunggal', 'class' => 'bg-blue-100 text-blue-800'],
                                                             'multiple_choice_complex' => ['label' => 'PG Kompleks', 'class' => 'bg-indigo-100 text-indigo-800'],
                                                             'boolean_grid' => ['label' => 'Benar/Salah', 'class' => 'bg-green-100 text-green-800'],
+                                                            'matching' => ['label' => 'Menjodohkan', 'class' => 'bg-purple-100 text-purple-800'],
                                                             'essay' => ['label' => 'Esai', 'class' => 'bg-yellow-100 text-yellow-800'],
                                                         ];
                                                         $typeInfo = $typeLabels[$question->type] ?? ['label' => $question->type, 'class' => 'bg-gray-100 text-gray-800'];
@@ -150,6 +152,8 @@
                                                         <span class="text-xs font-weight-bold text-primary"><i class="fas fa-list-ul mr-1"></i> {{ $question->options->where('is_correct', true)->count() }} Benar</span>
                                                     @elseif($question->type == 'boolean_grid')
                                                         <span class="text-xs font-weight-bold text-success"><i class="fas fa-th-list mr-1"></i> {{ $question->options->count() }} Baris</span>
+                                                    @elseif($question->type == 'matching')
+                                                        <span class="text-xs font-weight-bold text-primary"><i class="fas fa-exchange-alt mr-1"></i> {{ $question->options->count() }} Pasangan</span>
                                                     @else
                                                         <span class="text-xs text-muted">-</span>
                                                     @endif

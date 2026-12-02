@@ -34,6 +34,7 @@ class QuestionController extends Controller
             SUM(CASE WHEN type = 'multiple_choice' THEN 1 ELSE 0 END) as mc,
             SUM(CASE WHEN type = 'multiple_choice_complex' THEN 1 ELSE 0 END) as mc_complex,
             SUM(CASE WHEN type = 'boolean_grid' THEN 1 ELSE 0 END) as boolean,
+            SUM(CASE WHEN type = 'matching' THEN 1 ELSE 0 END) as matching,
             SUM(CASE WHEN type = 'essay' THEN 1 ELSE 0 END) as essay,
             SUM(CASE WHEN difficulty = 'easy' THEN 1 ELSE 0 END) as easy,
             SUM(CASE WHEN difficulty = 'medium' THEN 1 ELSE 0 END) as medium,
@@ -45,6 +46,7 @@ class QuestionController extends Controller
             'mc' => $statsData->mc ?? 0,
             'mc_complex' => $statsData->mc_complex ?? 0,
             'boolean' => $statsData->boolean ?? 0,
+            'matching' => $statsData->matching ?? 0,
             'essay' => $statsData->essay ?? 0,
             'easy' => $statsData->easy ?? 0,
             'medium' => $statsData->medium ?? 0,
@@ -160,42 +162,7 @@ class QuestionController extends Controller
                 'created_by' => auth()->user()->getInstitutionId(),
             ]);
 
-            if ($request->type === 'multiple_choice') {
-                foreach ($request->options_single as $index => $option) {
-                    $content = $option['content'] ?? '';
-
-                    if ($this->hasContent($content)) {
-                        $question->options()->create([
-                            'content' => $content,
-                            'is_correct' => (string) $request->correct_option === (string) $index,
-                        ]);
-                    }
-                }
-            } elseif ($request->type === 'multiple_choice_complex') {
-                $correctOptions = array_map('strval', $request->correct_options_complex ?? []);
-
-                foreach ($request->options_complex as $index => $option) {
-                    $content = $option['content'] ?? '';
-
-                    if ($this->hasContent($content)) {
-                        $question->options()->create([
-                            'content' => $content,
-                            'is_correct' => in_array((string) $index, $correctOptions, true),
-                        ]);
-                    }
-                }
-            } elseif ($request->type === 'boolean_grid') {
-                foreach ($request->options_grid as $index => $option) {
-                    $content = $option['content'] ?? '';
-
-                    if ($this->hasContent($content)) {
-                        $question->options()->create([
-                            'content' => $content,
-                            'is_correct' => ($request->grid_correct[$index] ?? 1) == 1,
-                        ]);
-                    }
-                }
-            }
+            $this->saveOptionsFromRequest($question, $request);
 
             $this->syncTags($question, $request->input('tags'));
 
@@ -289,42 +256,7 @@ class QuestionController extends Controller
 
             $question->options()->delete();
 
-            if ($request->type === 'multiple_choice') {
-                foreach (($request->options_single ?? []) as $index => $option) {
-                    $content = $option['content'] ?? '';
-
-                    if ($this->hasContent($content)) {
-                        $question->options()->create([
-                            'content' => $content,
-                            'is_correct' => (string) $request->correct_option === (string) $index,
-                        ]);
-                    }
-                }
-            } elseif ($request->type === 'multiple_choice_complex') {
-                $correctOptions = array_map('strval', $request->correct_options_complex ?? []);
-
-                foreach (($request->options_complex ?? []) as $index => $option) {
-                    $content = $option['content'] ?? '';
-
-                    if ($this->hasContent($content)) {
-                        $question->options()->create([
-                            'content' => $content,
-                            'is_correct' => in_array((string) $index, $correctOptions, true),
-                        ]);
-                    }
-                }
-            } elseif ($request->type === 'boolean_grid') {
-                foreach (($request->options_grid ?? []) as $index => $option) {
-                    $content = $option['content'] ?? '';
-
-                    if ($this->hasContent($content)) {
-                        $question->options()->create([
-                            'content' => $content,
-                            'is_correct' => ($request->grid_correct[$index] ?? 1) == 1,
-                        ]);
-                    }
-                }
-            }
+            $this->saveOptionsFromRequest($question, $request);
 
             DB::commit();
 
@@ -463,9 +395,11 @@ class QuestionController extends Controller
 
     public function import(Request $request)
     {
+        set_time_limit(0);
+
         $request->validate([
             'subject_id' => 'required|exists:subjects,id',
-            'file' => 'required|file|mimes:xlsx,xls,csv,docx',
+            'file' => 'required|file|mimes:xlsx,xls,csv,docx,zip|max:51200',
         ]);
 
         $user = auth()->user();
@@ -475,15 +409,38 @@ class QuestionController extends Controller
             $hasAccess = $user->subjects->contains($request->subject_id);
         } else {
             $subject = Subject::find($request->subject_id);
-            $hasAccess = $subject && $subject->created_by == $user->id;
+            $hasAccess = $subject && (int) $subject->created_by === (int) $user->getInstitutionId();
         }
 
         if (!$hasAccess) {
             return back()->with('error', 'Akses Ditolak. Anda tidak bisa mengimport ke mata pelajaran ini.');
         }
 
+        $redirectRoute = $user->role === 'pengajar'
+            ? 'pengajar.question.index'
+            : 'admin.question.index';
+
         try {
             $extension = strtolower($request->file('file')->getClientOriginalExtension());
+
+            if ($extension === 'zip') {
+                $importer = new \App\Services\ZipQuestionImporter($request->subject_id);
+                $result = $importer->import($request->file('file')->path());
+
+                if (!empty($result['errors'])) {
+                    session()->flash('error_list', $result['errors']);
+                }
+
+                if ($result['count'] === 0 && !empty($result['errors'])) {
+                    return redirect()
+                        ->route($redirectRoute, ['subject_id' => $request->subject_id])
+                        ->with('error', 'Tidak ada soal yang berhasil diimport dari file ZIP.');
+                }
+
+                return redirect()
+                    ->route($redirectRoute, ['subject_id' => $request->subject_id])
+                    ->with('success', "Import file ZIP selesai ({$result['files_processed']} file diproses). Berhasil: {$result['count']} soal.");
+            }
 
             if ($extension === 'docx') {
                 $importer = new \App\Services\WordQuestionImporter($request->subject_id);
@@ -493,27 +450,21 @@ class QuestionController extends Controller
                     session()->flash('error_list', $result['errors']);
                 }
 
-                $redirectRoute = auth()->user()->role === 'pengajar'
-                    ? 'pengajar.question.index'
-                    : 'admin.question.index';
-
                 return redirect()
                     ->route($redirectRoute, ['subject_id' => $request->subject_id])
                     ->with('success', "Import soal Word selesai. Berhasil: {$result['count']} soal.");
             }
 
-            \Maatwebsite\Excel\Facades\Excel::import(
-                new \App\Imports\QuestionsImport($request->subject_id),
-                $request->file('file')
-            );
+            $excelImporter = new \App\Imports\QuestionsImport($request->subject_id);
+            \Maatwebsite\Excel\Facades\Excel::import($excelImporter, $request->file('file'));
 
-            $redirectRoute = auth()->user()->role === 'pengajar'
-                ? 'pengajar.question.index'
-                : 'admin.question.index';
+            if (!empty($excelImporter->errors)) {
+                session()->flash('error_list', $excelImporter->errors);
+            }
 
             return redirect()
                 ->route($redirectRoute, ['subject_id' => $request->subject_id])
-                ->with('success', 'Soal berhasil diimport dari Excel.');
+                ->with('success', "Soal berhasil diimport dari Excel ({$excelImporter->importedCount} soal).");
         } catch (\Throwable $e) {
             return back()->with('error', 'Gagal import: ' . $e->getMessage());
         }
@@ -543,10 +494,11 @@ class QuestionController extends Controller
             {
                 return collect([
                     ['PETUNJUK PENGISIAN:'],
-                    ['- Isi kolom "jenis" dengan: multiple_choice, multiple_choice_complex, boolean_grid, atau essay'],
+                    ['- Isi kolom "jenis" dengan: multiple_choice, multiple_choice_complex, boolean_grid, matching, atau essay'],
                     ['- Kolom "jawaban" diisi A/B/C/D/E jika jenis multiple_choice'],
                     ['- Kolom "jawaban" diisi A,C,D jika jenis multiple_choice_complex'],
                     ['- Jika jenis boolean_grid, isi pernyataan pada opsi_a dst, dan jawaban: B,S,B'],
+                    ['- Jika jenis matching (Menjodohkan), isi pasangan pada opsi_a dst dengan format: Kiri :: Kanan (contoh: Indonesia :: Jakarta)'],
                     ['- Kolom "petunjuk_bacaan" bisa diisi teks petunjuk. Untuk gambar, lebih disarankan memakai template Word.'],
                     ['- Kolom "tingkat_kesulitan" diisi: easy, medium, atau hard'],
                     [''],
@@ -561,6 +513,18 @@ class QuestionController extends Controller
                         'Opsi E',
                         'A',
                         'easy',
+                    ],
+                    [
+                        '',
+                        'Jodohkan negara berikut dengan ibu kotanya!',
+                        'matching',
+                        'Indonesia :: Jakarta',
+                        'Jepang :: Tokyo',
+                        'Prancis :: Paris',
+                        '',
+                        '',
+                        '',
+                        'medium',
                     ],
                     [
                         '',
@@ -705,6 +669,28 @@ class QuestionController extends Controller
             $gridTable->addCell(7000)->addText($statement);
             $gridTable->addCell(1500)->addText('');
             $gridTable->addCell(1500)->addText('');
+        }
+
+        $section->addTextBreak(1);
+        $section->addText('BAGIAN IV: MENJODOHKAN', ['bold' => true]);
+        $section->addText('5. Jodohkan konsep pemrograman berikut dengan fungsinya!');
+        $section->addTextBreak(1);
+
+        $matchTable = $section->addTable('GridTable');
+        $matchTable->addRow();
+        $matchTable->addCell(5000)->addText('Premis', ['bold' => true], ['alignment' => 'center']);
+        $matchTable->addCell(5000)->addText('Pasangan', ['bold' => true], ['alignment' => 'center']);
+
+        $matchPairs = [
+            ['Variabel', 'Tempat menyimpan data di memori'],
+            ['Percabangan', 'Memilih alur berdasarkan kondisi'],
+            ['Perulangan', 'Menjalankan blok kode berulang kali'],
+        ];
+
+        foreach ($matchPairs as $pair) {
+            $matchTable->addRow();
+            $matchTable->addCell(5000)->addText($pair[0]);
+            $matchTable->addCell(5000)->addText($pair[1]);
         }
 
         $section->addTextBreak(2);
@@ -917,6 +903,27 @@ class QuestionController extends Controller
                     'kunci' => implode(',', $answerPattern),
                     'level' => ucfirst($question->difficulty),
                 ];
+            } elseif ($question->type === 'matching') {
+                $matchTable = $section->addTable('GridTable');
+                $matchTable->addRow();
+                $matchTable->addCell(5000)->addText('Premis / Pernyataan', ['bold' => true], ['alignment' => 'center']);
+                $matchTable->addCell(5000)->addText('Pasangan', ['bold' => true], ['alignment' => 'center']);
+
+                $pairKeys = [];
+                foreach ($question->options as $idx => $option) {
+                    $matchTable->addRow();
+                    $leftCell = $matchTable->addCell(5000);
+                    $this->addHtmlToWord($leftCell, $option->content);
+                    $rightCell = $matchTable->addCell(5000);
+                    $this->addHtmlToWord($rightCell, $option->match_content);
+                    $pairKeys[] = ($idx + 1) . ':' . trim(strip_tags((string) $option->match_content));
+                }
+
+                $keyData[] = [
+                    'no' => $number,
+                    'kunci' => implode('; ', $pairKeys),
+                    'level' => ucfirst($question->difficulty),
+                ];
             } else {
                 $keyData[] = [
                     'no' => $number,
@@ -953,6 +960,62 @@ class QuestionController extends Controller
         $writer->save($tempFile);
 
         return response()->download($tempFile, $fileName)->deleteFileAfterSend(true);
+    }
+
+    /**
+     * Helper: simpan opsi jawaban sesuai tipe soal dari request.
+     */
+    private function saveOptionsFromRequest(Question $question, Request $request): void
+    {
+        if ($request->type === 'multiple_choice') {
+            foreach (($request->options_single ?? []) as $index => $option) {
+                $content = $option['content'] ?? '';
+
+                if ($this->hasContent($content)) {
+                    $question->options()->create([
+                        'content' => $content,
+                        'is_correct' => (string) $request->correct_option === (string) $index,
+                    ]);
+                }
+            }
+        } elseif ($request->type === 'multiple_choice_complex') {
+            $correctOptions = array_map('strval', $request->correct_options_complex ?? []);
+
+            foreach (($request->options_complex ?? []) as $index => $option) {
+                $content = $option['content'] ?? '';
+
+                if ($this->hasContent($content)) {
+                    $question->options()->create([
+                        'content' => $content,
+                        'is_correct' => in_array((string) $index, $correctOptions, true),
+                    ]);
+                }
+            }
+        } elseif ($request->type === 'boolean_grid') {
+            foreach (($request->options_grid ?? []) as $index => $option) {
+                $content = $option['content'] ?? '';
+
+                if ($this->hasContent($content)) {
+                    $question->options()->create([
+                        'content' => $content,
+                        'is_correct' => ($request->grid_correct[$index] ?? 1) == 1,
+                    ]);
+                }
+            }
+        } elseif ($request->type === 'matching') {
+            foreach (($request->options_matching ?? []) as $pair) {
+                $left = $pair['left'] ?? '';
+                $right = $pair['right'] ?? '';
+
+                if ($this->hasContent($left) && $this->hasContent($right)) {
+                    $question->options()->create([
+                        'content' => $left,
+                        'match_content' => $right,
+                        'is_correct' => true,
+                    ]);
+                }
+            }
+        }
     }
 
     /**

@@ -197,6 +197,7 @@ class QuestionGroupController extends Controller
                     'multiple_choice' => 'Pilihan Ganda Tunggal',
                     'multiple_choice_complex' => 'Pilihan Ganda Kompleks',
                     'boolean_grid' => 'Benar / Salah',
+                    'matching' => 'Menjodohkan',
                     'essay' => 'Esai / Uraian'
                 ];
                 $name = $typeMap[$key] ?? $name;

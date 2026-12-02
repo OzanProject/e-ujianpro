@@ -63,7 +63,8 @@ class ExamController extends Controller
     {
         $id = $p2 ?? $p1;
         $session = $this->getValidSession($id);
-        $studentId = Auth::guard('student')->id();
+        $student = Auth::guard('student')->user();
+        $studentId = $student->id;
 
         $existingAttempt = ExamAttempt::where('exam_session_id', $id)
             ->where('student_id', $studentId)
@@ -88,6 +89,7 @@ class ExamController extends Controller
             [
                 'start_time' => now(),
                 'status' => 'in_progress',
+                'created_by' => $student->created_by,
             ]
         );
 
@@ -259,6 +261,7 @@ class ExamController extends Controller
         } else {
             $data['exam_attempt_id'] = $attempt->id;
             $data['question_id'] = $request->question_id;
+            $data['created_by'] = $attempt->created_by ?? Auth::guard('student')->user()->created_by;
 
             ExamAnswer::create($data);
         }

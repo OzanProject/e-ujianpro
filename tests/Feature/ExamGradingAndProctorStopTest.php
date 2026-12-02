@@ -1,0 +1,631 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\ExamAnswer;
+use App\Models\ExamAttempt;
+use App\Models\ExamPackage;
+use App\Models\ExamSession;
+use App\Models\Institution;
+use App\Models\Question;
+use App\Models\QuestionOption;
+use App\Models\Student;
+use App\Models\Subject;
+use App\Models\User;
+use App\Services\ExamService;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
+use Tests\TestCase;
+
+class ExamGradingAndProctorStopTest extends TestCase
+{
+    protected User $admin;
+    protected User $proctor;
+    protected Institution $institution;
+    protected Subject $subject;
+    protected Student $student;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->createTestingSchema();
+
+        $this->admin = User::create([
+            'name' => 'Admin Sekolah',
+            'email' => 'admin@test.sch.id',
+            'password' => Hash::make('password'),
+            'role' => 'admin_lembaga',
+            'status' => 'active',
+        ]);
+
+        $this->institution = Institution::create([
+            'user_id' => $this->admin->id,
+            'name' => 'SMA Test',
+            'subdomain' => 'smatest',
+        ]);
+
+        $this->proctor = User::create([
+            'name' => 'Proktor Ruang',
+            'email' => 'proctor@test.sch.id',
+            'password' => Hash::make('password'),
+            'role' => 'proctor',
+            'status' => 'active',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $this->subject = Subject::create([
+            'code' => 'MAT',
+            'name' => 'Matematika',
+            'kkm' => 75,
+            'created_by' => $this->admin->id,
+        ]);
+
+        $this->student = Student::create([
+            'name' => 'Budi Siswa',
+            'nis' => '10001',
+            'password' => Hash::make('password'),
+            'password_text' => 'password',
+            'kelas' => 'X-A',
+            'created_by' => $this->admin->id,
+        ]);
+    }
+
+    private function createTestingSchema(): void
+    {
+        Schema::dropAllTables();
+
+        Schema::create('users', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('email')->unique();
+            $table->timestamp('email_verified_at')->nullable();
+            $table->string('password');
+            $table->string('role')->default('peserta_ujian');
+            $table->string('status')->default('active');
+            $table->integer('max_students')->nullable();
+            $table->integer('points_balance')->default(0);
+            $table->string('whatsapp')->nullable();
+            $table->string('photo')->nullable();
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->unsignedBigInteger('exam_room_id')->nullable();
+            $table->rememberToken();
+            $table->timestamps();
+        });
+
+        Schema::create('institutions', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('user_id');
+            $table->string('name');
+            $table->string('subdomain')->unique();
+            $table->string('logo')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('settings', function (Blueprint $table) {
+            $table->id();
+            $table->string('key')->unique();
+            $table->text('value')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('subjects', function (Blueprint $table) {
+            $table->id();
+            $table->string('code');
+            $table->string('name');
+            $table->integer('kkm')->default(75);
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('subject_user', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('subject_id');
+            $table->unsignedBigInteger('user_id');
+            $table->timestamps();
+        });
+
+        Schema::create('students', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('gender')->nullable();
+            $table->string('email')->nullable();
+            $table->string('phone_number')->nullable();
+            $table->string('nis');
+            $table->string('nisn')->nullable();
+            $table->string('password');
+            $table->string('password_text')->nullable();
+            $table->string('kelas')->nullable();
+            $table->string('jurusan')->nullable();
+            $table->string('participant_number')->nullable();
+            $table->unsignedBigInteger('student_group_id')->nullable();
+            $table->unsignedBigInteger('exam_room_id')->nullable();
+            $table->string('photo')->nullable();
+            $table->unsignedBigInteger('user_id')->nullable();
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->rememberToken();
+            $table->timestamps();
+        });
+
+        Schema::create('question_groups', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('subject_id');
+            $table->string('name');
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('score_scales', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('institution_id');
+            $table->unsignedBigInteger('question_group_id');
+            $table->integer('correct_count');
+            $table->decimal('scaled_score', 8, 2);
+            $table->timestamps();
+        });
+
+        Schema::create('exam_packages', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('subject_id');
+            $table->string('name');
+            $table->string('code')->nullable();
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('questions', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('subject_id');
+            $table->unsignedBigInteger('reading_text_id')->nullable();
+            $table->unsignedBigInteger('question_group_id')->nullable();
+            $table->longText('content');
+            $table->string('type')->default('multiple_choice');
+            $table->string('difficulty')->default('easy');
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('question_options', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('question_id');
+            $table->text('content');
+            $table->text('match_content')->nullable();
+            $table->boolean('is_correct')->default(false);
+            $table->timestamps();
+        });
+
+        Schema::create('tags', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('slug')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('question_tag', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('question_id');
+            $table->unsignedBigInteger('tag_id');
+        });
+
+        Schema::create('reading_texts', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('subject_id');
+            $table->string('code')->nullable();
+            $table->string('title')->nullable();
+            $table->longText('content');
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('exam_package_question', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('exam_package_id');
+            $table->unsignedBigInteger('question_id');
+        });
+
+        Schema::create('exam_sessions', function (Blueprint $table) {
+            $table->id();
+            $table->string('title');
+            $table->unsignedBigInteger('subject_id');
+            $table->unsignedBigInteger('exam_package_id')->nullable();
+            $table->unsignedBigInteger('exam_type_id')->nullable();
+            $table->dateTime('start_time');
+            $table->dateTime('end_time');
+            $table->integer('duration');
+            $table->text('description')->nullable();
+            $table->boolean('is_active')->default(true);
+            $table->boolean('show_score')->default(true);
+            $table->string('token')->nullable();
+            $table->string('target_kelas')->nullable();
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('exam_attempts', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('exam_session_id');
+            $table->unsignedBigInteger('student_id');
+            $table->dateTime('start_time')->nullable();
+            $table->dateTime('end_time')->nullable();
+            $table->float('score')->default(0);
+            $table->string('status')->default('in_progress');
+            $table->integer('cheat_count')->default(0);
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('exam_answers', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('exam_attempt_id');
+            $table->unsignedBigInteger('question_id');
+            $table->unsignedBigInteger('question_option_id')->nullable();
+            $table->text('answer_text')->nullable();
+            $table->float('score')->default(0);
+            $table->boolean('is_correct')->nullable();
+            $table->boolean('is_doubtful')->default(false);
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->timestamps();
+        });
+    }
+
+    private function createMixedSessionAndAttempt(): array
+    {
+        $package = ExamPackage::create([
+            'subject_id' => $this->subject->id,
+            'name' => 'Paket Campuran',
+            'created_by' => $this->admin->id,
+        ]);
+
+        // 3 PG + 1 Essay = 4 total questions -> each PG worth 25 points
+        $pgQuestions = [];
+        $correctOptions = [];
+        for ($i = 1; $i <= 3; $i++) {
+            $q = Question::create([
+                'subject_id' => $this->subject->id,
+                'content' => "Soal PG {$i}",
+                'type' => 'multiple_choice',
+                'created_by' => $this->admin->id,
+            ]);
+            $optCorrect = QuestionOption::create([
+                'question_id' => $q->id,
+                'content' => 'Benar',
+                'is_correct' => true,
+            ]);
+            QuestionOption::create([
+                'question_id' => $q->id,
+                'content' => 'Salah',
+                'is_correct' => false,
+            ]);
+
+            $package->questions()->attach($q->id);
+            $pgQuestions[] = $q;
+            $correctOptions[] = $optCorrect;
+        }
+
+        $essayQuestion = Question::create([
+            'subject_id' => $this->subject->id,
+            'content' => 'Jelaskan konsep integral!',
+            'type' => 'essay',
+            'created_by' => $this->admin->id,
+        ]);
+        $package->questions()->attach($essayQuestion->id);
+
+        $session = ExamSession::create([
+            'title' => 'UTS Matematika',
+            'subject_id' => $this->subject->id,
+            'exam_package_id' => $package->id,
+            'start_time' => now()->subMinutes(10),
+            'end_time' => now()->addMinutes(50),
+            'duration' => 60,
+            'is_active' => true,
+            'show_score' => true,
+            'token' => 'ABCDE',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $attempt = ExamAttempt::create([
+            'exam_session_id' => $session->id,
+            'student_id' => $this->student->id,
+            'start_time' => now()->subMinutes(5),
+            'status' => 'in_progress',
+            'created_by' => null, // Simulate legacy or student-created row without web auth
+        ]);
+
+        // Student answers 2 PG right, 1 PG wrong, 1 Essay answered
+        $pgAns1 = ExamAnswer::create([
+            'exam_attempt_id' => $attempt->id,
+            'question_id' => $pgQuestions[0]->id,
+            'question_option_id' => $correctOptions[0]->id,
+            'is_correct' => true,
+            'created_by' => null,
+        ]);
+
+        $pgAns2 = ExamAnswer::create([
+            'exam_attempt_id' => $attempt->id,
+            'question_id' => $pgQuestions[1]->id,
+            'question_option_id' => $correctOptions[1]->id,
+            'is_correct' => true,
+            'created_by' => null,
+        ]);
+
+        $wrongOpt = QuestionOption::where('question_id', $pgQuestions[2]->id)->where('is_correct', false)->first();
+        $pgAns3 = ExamAnswer::create([
+            'exam_attempt_id' => $attempt->id,
+            'question_id' => $pgQuestions[2]->id,
+            'question_option_id' => $wrongOpt->id,
+            'is_correct' => false,
+            'created_by' => null,
+        ]);
+
+        $essayAns = ExamAnswer::create([
+            'exam_attempt_id' => $attempt->id,
+            'question_id' => $essayQuestion->id,
+            'answer_text' => 'Integral adalah anti-turunan.',
+            'created_by' => null,
+        ]);
+
+        return compact('session', 'attempt', 'pgAns1', 'pgAns2', 'pgAns3', 'essayAns');
+    }
+
+    public function test_correction_update_preserves_pg_score_when_grading_essay_and_survives_recalculation(): void
+    {
+        ['session' => $session, 'attempt' => $attempt, 'pgAns1' => $pgAns1, 'pgAns2' => $pgAns2, 'essayAns' => $essayAns] =
+            $this->createMixedSessionAndAttempt();
+
+        // 1. Initial auto-grade (2/4 PG right = 50.00)
+        $service = new ExamService();
+        $initialScore = $service->gradeAttempt($attempt);
+        $this->assertEquals(50.0, $initialScore);
+        $this->assertEquals(25.0, $pgAns1->fresh()->score);
+        $this->assertEquals(25.0, $pgAns2->fresh()->score);
+
+        // 2. Teacher opens edit & submits Essay score = 20 (leaving PG untouched)
+        $response = $this->actingAs($this->admin, 'web')
+            ->put(route('admin.correction.update', $attempt->id), [
+                'scores' => [
+                    $essayAns->id => 20,
+                ],
+            ]);
+
+        $response->assertRedirect(route('admin.correction.show', $session->id));
+        $this->assertEquals(70.0, (float) $attempt->fresh()->score);
+        $this->assertEquals(20.0, (float) $essayAns->fresh()->score);
+        $this->assertTrue((bool) $essayAns->fresh()->is_correct);
+
+        // 3. Recalculate session scores via RecapController -> must preserve Essay score (50 + 20 = 70)
+        $recalcResponse = $this->actingAs($this->admin, 'web')
+            ->post(route('admin.recap.recalculate_scores', $session->id));
+
+        $recalcResponse->assertRedirect(route('admin.recap.exam_result', ['exam_session_id' => $session->id]));
+        $this->assertEquals(70.0, (float) $attempt->fresh()->score);
+        $this->assertEquals(20.0, (float) $essayAns->fresh()->score);
+    }
+
+    public function test_proctor_stop_marks_completed_and_grades_attempt(): void
+    {
+        ['attempt' => $attempt, 'pgAns1' => $pgAns1] = $this->createMixedSessionAndAttempt();
+
+        $response = $this->actingAs($this->proctor, 'web')
+            ->postJson(route('proctor.monitor.stop', [
+                'subdomain' => $this->institution->subdomain,
+                'attempt' => $attempt->id,
+            ]));
+
+        $response->assertOk()
+            ->assertJson([
+                'success' => true,
+                'score' => 50.0,
+            ]);
+
+        $freshAttempt = $attempt->fresh();
+        $this->assertEquals('completed', $freshAttempt->status);
+        $this->assertNotNull($freshAttempt->end_time);
+        $this->assertEquals(50.0, (float) $freshAttempt->score);
+        $this->assertEquals($this->admin->id, $freshAttempt->created_by);
+        $this->assertEquals(25.0, (float) $pgAns1->fresh()->score);
+    }
+
+    public function test_student_exam_flow_sets_created_by_and_grades_on_finish(): void
+    {
+        ['session' => $session] = $this->createMixedSessionAndAttempt();
+        // Clean existing attempt so student starts fresh
+        ExamAttempt::query()->delete();
+        ExamAnswer::query()->delete();
+
+        $question = $session->examPackage->questions()->where('type', 'multiple_choice')->first();
+        $correctOption = $question->options()->where('is_correct', true)->first();
+
+        // Start exam as student
+        $startResponse = $this->actingAs($this->student, 'student')
+            ->post(route('student.exam.start', $session->id), [
+                'token' => 'ABCDE',
+            ]);
+        $startResponse->assertRedirect(route('student.exam.show', $session->id));
+
+        $attempt = ExamAttempt::where('exam_session_id', $session->id)
+            ->where('student_id', $this->student->id)
+            ->firstOrFail();
+
+        $this->assertEquals($this->admin->id, $attempt->created_by);
+
+        // Save 1 PG answer
+        $storeResponse = $this->actingAs($this->student, 'student')
+            ->postJson(route('student.exam.store_answer'), [
+                'exam_session_id' => $session->id,
+                'question_id' => $question->id,
+                'option_id' => $correctOption->id,
+                'type' => 'multiple_choice',
+            ]);
+        $storeResponse->assertOk()->assertJson(['status' => 'success']);
+
+        $answer = ExamAnswer::where('exam_attempt_id', $attempt->id)->firstOrFail();
+        $this->assertEquals($this->admin->id, $answer->created_by);
+
+        // Finish exam -> 1/4 correct = 25.00
+        $finishResponse = $this->actingAs($this->student, 'student')
+            ->post(route('student.exam.finish', $session->id));
+        $finishResponse->assertRedirect(route('student.dashboard'));
+
+        $this->assertEquals('completed', $attempt->fresh()->status);
+        $this->assertEquals(25.0, (float) $attempt->fresh()->score);
+    }
+
+    public function test_correction_edit_page_renders_all_question_types_and_score_breakdown(): void
+    {
+        ['attempt' => $attempt, 'essayAns' => $essayAns] = $this->createMixedSessionAndAttempt();
+
+        $gridQ = Question::create([
+            'subject_id' => $this->subject->id,
+            'content' => 'Soal Grid',
+            'type' => 'boolean_grid',
+            'created_by' => $this->admin->id,
+        ]);
+        $gridOpt = QuestionOption::create([
+            'question_id' => $gridQ->id,
+            'content' => 'Pernyataan 1',
+            'is_correct' => true,
+        ]);
+        $attempt->examSession->examPackage->questions()->attach($gridQ->id);
+
+        ExamAnswer::create([
+            'exam_attempt_id' => $attempt->id,
+            'question_id' => $gridQ->id,
+            'answer_text' => json_encode([$gridOpt->id => '1']),
+            'created_by' => $this->admin->id,
+        ]);
+
+        // 3/5 objective right = 60.00 + 15 essay = 75.00
+        $essayAns->update(['score' => 15, 'is_correct' => true]);
+        (new ExamService())->gradeAttempt($attempt);
+
+        $response = $this->actingAs($this->admin, 'web')
+            ->get(route('admin.correction.edit', $attempt->id));
+
+        $response->assertOk()
+            ->assertSee('Skor Objektif (PG Otomatis)')
+            ->assertSee('60.00')
+            ->assertSee('15.00')
+            ->assertSee('75.00')
+            ->assertSee('Pernyataan 1')
+            ->assertSee("scores[{$essayAns->id}]");
+    }
+
+    public function test_admin_can_create_update_preview_and_student_can_answer_matching_question(): void
+    {
+        // 1. Admin creates matching question
+        $storeRes = $this->actingAs($this->admin, 'web')
+            ->post(route('admin.question.store'), [
+                'subject_id' => $this->subject->id,
+                'content' => 'Jodohkan negara berikut dengan ibu kotanya!',
+                'type' => 'matching',
+                'difficulty' => 'medium',
+                'options_matching' => [
+                    ['left' => 'Indonesia', 'right' => 'Jakarta'],
+                    ['left' => 'Jepang', 'right' => 'Tokyo'],
+                    ['left' => 'Prancis', 'right' => 'Paris'],
+                ],
+            ]);
+
+        $storeRes->assertRedirect(route('admin.question.index', ['subject_id' => $this->subject->id]));
+
+        $question = Question::where('type', 'matching')->with('options')->firstOrFail();
+        $this->assertCount(3, $question->options);
+        $this->assertEquals('Jakarta', $question->options[0]->match_content);
+
+        // 2. Admin can open index, create, edit, and preview pages cleanly
+        $this->actingAs($this->admin, 'web')->get(route('admin.question.index'))
+            ->assertOk()->assertSee('Menjodohkan');
+        $this->actingAs($this->admin, 'web')->get(route('admin.question.create'))
+            ->assertOk()->assertSee('Pasangan Menjodohkan');
+        $this->actingAs($this->admin, 'web')->get(route('admin.question.edit', $question->id))
+            ->assertOk()->assertSee('Jakarta');
+        $this->actingAs($this->admin, 'web')->get(route('admin.question.preview', $question->id))
+            ->assertOk()->assertSee('Indonesia')->assertSee('Jakarta');
+
+        // 3. Student starts exam with matching question & answers all pairs correctly
+        $package = ExamPackage::create([
+            'subject_id' => $this->subject->id,
+            'name' => 'Paket Menjodohkan',
+            'created_by' => $this->admin->id,
+        ]);
+        $package->questions()->attach($question->id);
+
+        $session = ExamSession::create([
+            'title' => 'Ujian Menjodohkan',
+            'subject_id' => $this->subject->id,
+            'exam_package_id' => $package->id,
+            'start_time' => now()->subMinutes(5),
+            'end_time' => now()->addMinutes(55),
+            'duration' => 60,
+            'is_active' => true,
+            'show_score' => true,
+            'token' => 'MATCH',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $this->actingAs($this->student, 'student')
+            ->post(route('student.exam.start', $session->id), ['token' => 'MATCH'])
+            ->assertRedirect(route('student.exam.show', $session->id));
+
+        // Verify exam show renders matching dropdowns
+        $this->actingAs($this->student, 'student')
+            ->get(route('student.exam.show', $session->id))
+            ->assertOk()
+            ->assertSee('answer-matching')
+            ->assertSee('Indonesia')
+            ->assertSee('Jakarta');
+
+        // Submit wrong match first -> score should be 0
+        $wrongMapping = [
+            $question->options[0]->id => $question->options[1]->id, // Indonesia -> Tokyo (wrong)
+            $question->options[1]->id => $question->options[0]->id,
+            $question->options[2]->id => $question->options[2]->id,
+        ];
+
+        $this->actingAs($this->student, 'student')
+            ->postJson(route('student.exam.store_answer'), [
+                'exam_session_id' => $session->id,
+                'question_id' => $question->id,
+                'type' => 'matching',
+                'complex_answer' => $wrongMapping,
+            ])->assertOk();
+
+        $attempt = ExamAttempt::where('exam_session_id', $session->id)->firstOrFail();
+        $this->assertEquals(0.0, (new ExamService())->gradeAttempt($attempt));
+
+        // Submit all correct matches -> score should be 100
+        $correctMapping = [
+            $question->options[0]->id => $question->options[0]->id,
+            $question->options[1]->id => $question->options[1]->id,
+            $question->options[2]->id => $question->options[2]->id,
+        ];
+
+        $this->actingAs($this->student, 'student')
+            ->postJson(route('student.exam.store_answer'), [
+                'exam_session_id' => $session->id,
+                'question_id' => $question->id,
+                'type' => 'matching',
+                'complex_answer' => $correctMapping,
+            ])->assertOk();
+
+        $this->actingAs($this->student, 'student')
+            ->post(route('student.exam.finish', $session->id))
+            ->assertRedirect(route('student.dashboard'));
+
+        $this->assertEquals(100.0, (float) $attempt->fresh()->score);
+
+        // 4. Verify correction edit, admin attempt detail, and student history render cleanly
+        $this->actingAs($this->admin, 'web')
+            ->get(route('admin.correction.edit', $attempt->id))
+            ->assertOk()->assertSee('Menjodohkan')->assertSee('Jakarta');
+
+        $this->actingAs($this->admin, 'web')
+            ->get(route('admin.recap.show_attempt', $attempt->id))
+            ->assertOk()->assertSee('Menjodohkan')->assertSee('Jakarta');
+
+        $this->actingAs($this->student, 'student')
+            ->get(route('student.history.show', $attempt->id))
+            ->assertOk()->assertSee('Menjodohkan')->assertSee('Jakarta');
+    }
+}

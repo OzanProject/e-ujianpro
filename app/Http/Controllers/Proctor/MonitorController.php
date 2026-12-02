@@ -153,16 +153,32 @@ class MonitorController extends Controller
 
     public function stop($subdomain, $id)
     {
-        $attempt = ExamAttempt::findOrFail($id);
+        $proctor = auth()->user();
+        $institutionId = $proctor->getInstitutionId();
+
+        $attempt = ExamAttempt::withoutGlobalScope('created_by')
+            ->with('examSession.subject')
+            ->findOrFail($id);
+
+        $subjectOwnerId = $attempt->examSession?->subject?->created_by ?? $attempt->created_by;
+        if ($subjectOwnerId && (int) $subjectOwnerId !== (int) $institutionId && $proctor->role !== 'super_admin') {
+            abort(403, 'Akses Ditolak.');
+        }
+
         $attempt->status = 'completed';
         $attempt->end_time = now();
+        if (!$attempt->created_by && $institutionId) {
+            $attempt->created_by = $institutionId;
+        }
         $attempt->save();
 
-        // Ideally triggers auto-grading here (call ExamController::finish logic?)
-        // For MVP, we just mark as complete. Grading usually happens on finish() call.
-        // To be safe, we might need to duplicate grading logic or redirect.
-        // But "Stop Paksa" implies just stopping them. Grading can be done later or manually correction.
+        $examService = new \App\Services\ExamService();
+        $finalScore = $examService->gradeAttempt($attempt);
 
-        return response()->json(['success' => true, 'message' => 'Ujian siswa berhasil dihentikan.']);
+        return response()->json([
+            'success' => true,
+            'message' => 'Ujian siswa berhasil dihentikan. Nilai akhir: ' . number_format($finalScore, 2),
+            'score' => $finalScore,
+        ]);
     }
 }

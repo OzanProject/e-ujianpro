@@ -343,7 +343,7 @@
                                     @php
                                         $question = $answer->question;
                                         $questionNumber = ($answers->currentPage() - 1) * $answers->perPage() + $index + 1;
-                                        $isObjective = in_array($question->type ?? '', ['multiple_choice', 'multiple_choice_complex', 'boolean_grid']);
+                                        $isObjective = in_array($question->type ?? '', ['multiple_choice', 'multiple_choice_complex', 'boolean_grid', 'matching']);
                                         $isCorrect = (bool) $answer->is_correct || ($answer->option && $answer->option->is_correct);
                                         $answerText = $answer->answer_text;
 
@@ -351,6 +351,7 @@
                                             'multiple_choice'         => ['icon'=>'fa-list-ol',     'color'=>'text-primary',  'bg' => 'bg-primary-soft', 'label'=>'PG Tunggal'],
                                             'multiple_choice_complex' => ['icon'=>'fa-check-double','color'=>'text-info',     'bg' => 'bg-info-soft',    'label'=>'PG Kompleks'],
                                             'boolean_grid'            => ['icon'=>'fa-th',          'color'=>'text-warning',  'bg' => 'bg-warning-soft', 'label'=>'Benar/Salah'],
+                                            'matching'                => ['icon'=>'fa-exchange-alt','color'=>'text-primary',  'bg' => 'bg-primary-soft', 'label'=>'Menjodohkan'],
                                             'essay'                   => ['icon'=>'fa-pen-nib',     'color'=>'text-secondary','bg' => 'bg-secondary-soft','label'=>'Esai'],
                                             default                   => ['icon'=>'fa-question',    'color'=>'text-muted',    'bg' => 'bg-light',        'label'=>$question->type ?? 'Unknown'],
                                         };
@@ -485,6 +486,47 @@
                                                                 @else
                                                                     <span class="text-muted font-italic">Tidak Dijawab</span>
                                                                 @endif
+                                                            @elseif(($question->type ?? '') === 'matching')
+                                                                @php
+                                                                    $matchAnswers = json_decode($answerText, true);
+                                                                    if (!is_array($matchAnswers)) $matchAnswers = [];
+                                                                    $optionsById = $question->options->keyBy('id');
+                                                                @endphp
+                                                                @if(count($matchAnswers))
+                                                                    <div class="table-responsive">
+                                                                        <table class="table table-sm table-bordered bg-white mb-0">
+                                                                            <thead>
+                                                                                <tr>
+                                                                                    <th>Premis</th>
+                                                                                    <th>Pasangan Dipilih</th>
+                                                                                </tr>
+                                                                            </thead>
+                                                                            <tbody>
+                                                                                @foreach($question->options as $matchOption)
+                                                                                    @php
+                                                                                        $chosenId = $matchAnswers[$matchOption->id] ?? null;
+                                                                                        $chosenOpt = $chosenId ? $optionsById->get((int) $chosenId) : null;
+                                                                                        $pairRight = $chosenOpt && trim((string) $chosenOpt->match_content) === trim((string) $matchOption->match_content);
+                                                                                    @endphp
+                                                                                    <tr>
+                                                                                        <td class="result-html">{!! $matchOption->content !!}</td>
+                                                                                        <td>
+                                                                                            @if($chosenOpt)
+                                                                                                <span class="badge {{ $pairRight ? 'badge-success' : 'badge-danger' }}">
+                                                                                                    {{ strip_tags((string) $chosenOpt->match_content) }}
+                                                                                                </span>
+                                                                                            @else
+                                                                                                <span class="badge badge-secondary">Kosong</span>
+                                                                                            @endif
+                                                                                        </td>
+                                                                                    </tr>
+                                                                                @endforeach
+                                                                            </tbody>
+                                                                        </table>
+                                                                    </div>
+                                                                @else
+                                                                    <span class="text-muted font-italic">Tidak Dijawab</span>
+                                                                @endif
                                                             @else
                                                                 <div class="p-3 border rounded bg-white text-gray-700 shadow-sm" style="border-left: 4px solid #f6c23e !important;">
                                                                     {!! nl2br(e($answerText)) !!}
@@ -531,6 +573,25 @@
                                                                                         <span class="badge badge-danger">Salah</span>
                                                                                     @endif
                                                                                 </td>
+                                                                            </tr>
+                                                                        @endforeach
+                                                                    </tbody>
+                                                                </table>
+                                                            </div>
+                                                        @elseif($question && $question->type === 'matching')
+                                                            <div class="table-responsive">
+                                                                <table class="table table-sm table-bordered bg-white mb-0">
+                                                                    <thead>
+                                                                        <tr>
+                                                                            <th>Premis</th>
+                                                                            <th>Pasangan Benar</th>
+                                                                        </tr>
+                                                                    </thead>
+                                                                    <tbody>
+                                                                        @foreach($question->options as $matchOption)
+                                                                            <tr>
+                                                                                <td class="result-html">{!! $matchOption->content !!}</td>
+                                                                                <td class="result-html font-weight-bold text-success">{!! $matchOption->match_content !!}</td>
                                                                             </tr>
                                                                         @endforeach
                                                                     </tbody>

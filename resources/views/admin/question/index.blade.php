@@ -7,6 +7,34 @@
 @section('page_title', 'Manajemen Bank Soal')
 
 @section('content')
+@if($errors->any())
+    <div class="alert alert-danger alert-dismissible fade show shadow-sm rounded-lg mb-4" role="alert">
+        <div class="font-weight-bold mb-1"><i class="fas fa-exclamation-triangle mr-2"></i> Gagal memproses permintaan:</div>
+        <ul class="mb-0 pl-3 text-sm">
+            @foreach($errors->all() as $error)
+                <li>{{ $error }}</li>
+            @endforeach
+        </ul>
+        <button type="button" class="close" data-dismiss="alert" aria-label="Close">
+            <span aria-hidden="true">&times;</span>
+        </button>
+    </div>
+@endif
+
+@if(session('error_list') && is_array(session('error_list')))
+    <div class="alert alert-warning alert-dismissible fade show shadow-sm rounded-lg mb-4" role="alert">
+        <div class="font-weight-bold mb-1"><i class="fas fa-info-circle mr-2"></i> Catatan / Peringatan Import:</div>
+        <ul class="mb-0 pl-3 text-sm">
+            @foreach(session('error_list') as $errItem)
+                <li>{{ $errItem }}</li>
+            @endforeach
+        </ul>
+        <button type="button" class="close" data-dismiss="alert" aria-label="Close">
+            <span aria-hidden="true">&times;</span>
+        </button>
+    </div>
+@endif
+
 {{-- Stats Overview --}}
 <div class="row mb-4">
     <div class="col-xl-3 col-md-4 col-sm-6 mb-3">
@@ -57,6 +85,19 @@
                 <div>
                     <h5 class="font-weight-bold mb-0 text-dark">{{ number_format($stats['boolean']) }}</h5>
                     <p class="text-muted text-xs font-weight-bold text-uppercase mb-0">Benar/Salah</p>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-xl-3 col-md-4 col-sm-6 mb-3">
+        <div class="card border-0 shadow-sm rounded-lg overflow-hidden h-100">
+            <div class="card-body p-3 d-flex align-items-center">
+                <div class="rounded-circle p-2 mr-3" style="background: rgba(102,16,242,0.1);">
+                    <i class="fas fa-exchange-alt fa-lg" style="color: #6610f2;"></i>
+                </div>
+                <div>
+                    <h5 class="font-weight-bold mb-0 text-dark">{{ number_format($stats['matching'] ?? 0) }}</h5>
+                    <p class="text-muted text-xs font-weight-bold text-uppercase mb-0">Menjodohkan</p>
                 </div>
             </div>
         </div>
@@ -140,8 +181,11 @@
                     <a href="{{ route($baseRoute . '.export.word', request()->all()) }}" class="btn btn-dark btn-sm font-weight-bold shadow-sm rounded-pill px-3 mr-2 mb-2">
                         <i class="fas fa-file-word mr-1"></i> Export
                     </a>
-                    <button type="button" class="btn btn-success btn-sm font-weight-bold shadow-sm rounded-pill px-3 mr-2 mb-2" data-toggle="modal" data-target="#importModal">
+                    <button type="button" class="btn btn-success btn-sm font-weight-bold shadow-sm rounded-pill px-3 mr-2 mb-2" data-toggle="modal" data-target="#importModal" data-import-mode="all">
                         <i class="fas fa-file-import mr-1"></i> Import
+                    </button>
+                    <button type="button" class="btn btn-warning btn-sm font-weight-bold shadow-sm rounded-pill px-3 mr-2 mb-2 text-dark" data-toggle="modal" data-target="#importModal" data-import-mode="zip">
+                        <i class="fas fa-file-archive mr-1"></i> Import ZIP
                     </button>
                     <a href="{{ route($baseRoute . '.create') }}" class="btn btn-primary btn-sm font-weight-bold shadow-sm rounded-pill px-3 mb-2">
                         <i class="fas fa-plus mr-1"></i> Buat Soal
@@ -205,6 +249,7 @@
                                 <option value="multiple_choice" {{ request('type') == 'multiple_choice' ? 'selected' : '' }}>PG Tunggal</option>
                                 <option value="multiple_choice_complex" {{ request('type') == 'multiple_choice_complex' ? 'selected' : '' }}>PG Kompleks</option>
                                 <option value="boolean_grid" {{ request('type') == 'boolean_grid' ? 'selected' : '' }}>Benar / Salah</option>
+                                <option value="matching" {{ request('type') == 'matching' ? 'selected' : '' }}>Menjodohkan</option>
                                 <option value="essay" {{ request('type') == 'essay' ? 'selected' : '' }}>Esai / Uraian</option>
                             </select>
                         </div>
@@ -298,13 +343,14 @@
                                                     'multiple_choice'         => ['icon'=>'fa-list-ol',     'color'=>'text-primary',  'label'=>'PG Tunggal'],
                                                     'multiple_choice_complex' => ['icon'=>'fa-check-double','color'=>'text-info',     'label'=>'PG Kompleks'],
                                                     'boolean_grid'            => ['icon'=>'fa-th',          'color'=>'text-warning',  'label'=>'Benar/Salah'],
+                                                    'matching'                => ['icon'=>'fa-exchange-alt','color'=>'text-purple',   'label'=>'Menjodohkan'],
                                                     'essay'                   => ['icon'=>'fa-pen-nib',     'color'=>'text-secondary','label'=>'Esai'],
                                                     default                   => ['icon'=>'fa-question',    'color'=>'text-muted',    'label'=>$question->type],
                                                 };
                                             @endphp
                                             <span class="badge bg-light {{ $typeConfig['color'] }} px-2 py-1 rounded text-xs mr-2">
                                                 <i class="fas {{ $typeConfig['icon'] }} mr-1"></i> {{ $typeConfig['label'] }}
-                                                @if($question->type !== 'essay') ({{ $question->options->count() }} Opsi) @endif
+                                                @if($question->type === 'matching') ({{ $question->options->count() }} Pasangan) @elseif($question->type !== 'essay') ({{ $question->options->count() }} Opsi) @endif
                                             </span>
 
                                             @if($question->type === 'multiple_choice')
@@ -328,6 +374,13 @@
                                                 @endphp
                                                 <small class="text-warning font-weight-bold text-xs">
                                                     <i class="fas fa-th mr-1"></i> Kunci: {{ $boolKeys }}
+                                                </small>
+                                            @elseif($question->type === 'matching')
+                                                @php
+                                                    $matchPreview = $question->options->take(2)->map(fn($o) => Str::limit(strip_tags($o->content), 12) . ' ↔ ' . Str::limit(strip_tags($o->match_content), 12))->implode(' | ');
+                                                @endphp
+                                                <small class="font-weight-bold text-xs" style="color: #6610f2;">
+                                                    <i class="fas fa-exchange-alt mr-1"></i> {{ $matchPreview }}
                                                 </small>
                                             @endif
                                         </div>

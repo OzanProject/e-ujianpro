@@ -170,7 +170,7 @@ class ExamPackageController extends Controller
     {
         $request->validate([
             'count' => 'required|integer|min:1',
-            'type' => 'nullable|string|in:all,multiple_choice,essay',
+            'type' => 'nullable|string|in:all,multiple_choice,multiple_choice_complex,boolean_grid,matching,essay',
         ]);
 
         $query = Question::where('subject_id', $examPackage->subject_id);

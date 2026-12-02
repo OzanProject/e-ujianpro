@@ -74,6 +74,27 @@
                 </tbody>
             </table>
         </div>
+    @elseif($question->type === 'matching')
+        <div class="mt-4">
+            <table class="table table-bordered bg-white shadow-sm">
+                <thead class="bg-light-gray">
+                    <tr>
+                        <th width="50%">Premis / Sisi Kiri</th>
+                        <th width="50%">Pasangan Benar (Sisi Kanan)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach($question->options as $option)
+                        <tr>
+                            <td class="align-middle question-preview-html">{!! $option->content !!}</td>
+                            <td class="align-middle question-preview-html text-success font-weight-bold">
+                                <i class="fas fa-arrow-right mr-2 text-muted"></i> {!! $option->match_content !!}
+                            </td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
     @else
         <div class="p-5 bg-light-gray rounded-lg border text-muted text-center mt-4" style="border-style: dashed !important; border-width: 2px !important; border-color: #cbd5e1 !important;">
             <div class="bg-white rounded-circle p-3 d-inline-flex align-items-center justify-content-center mb-3 shadow-sm" style="width:60px; height:60px;">

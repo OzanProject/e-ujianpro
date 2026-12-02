@@ -14,6 +14,7 @@ class WordQuestionImporter
     protected int $subjectId;
     protected array $errors = [];
     protected array $answerMap = [];
+    protected array $listCounters = [];
 
     /**
      * Format form/sistem:
@@ -36,18 +37,24 @@ class WordQuestionImporter
     {
         $this->errors = [];
         $this->answerMap = [];
+        $this->listCounters = [];
 
         // Sanitize unsupported images (EMF, WMF, TIFF) in docx ZIP before loading
         $this->sanitizeDocxImages($filePath);
 
         $phpWord = IOFactory::load($filePath);
         $rawLines = [];
+        $reachedAppendix = false;
 
         foreach ($phpWord->getSections() as $section) {
             foreach ($section->getElements() as $element) {
                 if ($element instanceof \PhpOffice\PhpWord\Element\Table) {
                     if ($this->isAnswerKeyTable($element)) {
                         $this->parseAnswerKeyTable($element);
+                        continue;
+                    }
+
+                    if ($reachedAppendix || $this->isHeaderMetadataTable($element)) {
                         continue;
                     }
 
@@ -60,9 +67,24 @@ class WordQuestionImporter
                         $this->convertGridTableToLines($element, $rawLines);
                         continue;
                     }
+
+                    if ($this->isMatchingTable($element)) {
+                        $this->convertMatchingTableToLines($element, $rawLines);
+                        continue;
+                    }
+                }
+
+                if ($reachedAppendix) {
+                    continue;
                 }
 
                 $html = $this->extractHtmlFromElement($element);
+                $plain = $this->cleanText($html);
+                if (preg_match('/^(?:LAMPIRAN\s+UNTUK\s+GURU|KUNCI\s+JAWABAN|PEDOMAN\s+PENILAIAN|[A-Z]\.\s*KISI-?KISI|[A-Z]\.\s*KUNCI\s+JAWABAN)/iu', $plain)) {
+                    $reachedAppendix = true;
+                    continue;
+                }
+
                 $this->pushHtmlAsLines($html, $rawLines);
             }
         }
@@ -70,6 +92,7 @@ class WordQuestionImporter
         $questions = [];
         $currentQuestion = null;
         $pendingReading = '';
+        $inGeneralInstructions = false;
 
         foreach ($rawLines as $i => $line) {
             $line = trim((string) $line);
@@ -78,6 +101,18 @@ class WordQuestionImporter
             $nextCleanLine = $this->getNextCleanLine($rawLines, $i);
 
             if ($cleanLine === '' && !$hasImage) {
+                continue;
+            }
+
+            if (!$hasImage && preg_match('/^PETUNJUK\s+UMUM/iu', $cleanLine)) {
+                $inGeneralInstructions = true;
+                continue;
+            }
+
+            if ($inGeneralInstructions) {
+                if (preg_match('/^(?:BAGIAN\s|SOAL\s|PILIHAN\s+GANDA|ESSAY|URAIAN|MENJODOHKAN)/iu', $cleanLine)) {
+                    $inGeneralInstructions = false;
+                }
                 continue;
             }
 
@@ -174,7 +209,7 @@ class WordQuestionImporter
              * A. OneB. TwoC. ThreeD. Four
              * Spasi setelah huruf diizinkan: A . Jawaban
              */
-            if ($currentQuestion && preg_match('/^(?:\[\s*\]\s*)?(?:\(\s*([A-Ea-e])\s*\)|([A-Ea-e])\s*[\.\):]?)\s*(.*)/iu', $cleanLine, $optionMatches)) {
+            if ($currentQuestion && preg_match('/^(?:[\x{2610}\x{2611}\x{25A1}\x{25A0}]\s*|\[\s*[xXvV✓✔]?\s*\]\s*)?(?:\(\s*([A-Ea-e])\s*\)|([A-Ea-e])\s*[\.\):]?)\s*(.*)/iu', $cleanLine, $optionMatches)) {
                 $inlineOptions = $this->extractInlineOptions($line);
 
                 if (count($inlineOptions) >= 2) {
@@ -187,7 +222,7 @@ class WordQuestionImporter
 
                 $letter = strtoupper($optionMatches[1] ?: $optionMatches[2]);
                 $optionIndex = $this->letterToIndex($letter);
-                $optionContent = preg_replace('/^(\s*<[^>]*>\s*)*(?:\[\s*\]\s*)?(?:\([A-Ea-e]\)|[A-Ea-e]\s*[\.\):]?)\s*/iu', '', $line);
+                $optionContent = preg_replace('/^(\s*<[^>]*>\s*)*(?:[\x{2610}\x{2611}\x{25A1}\x{25A0}]\s*|\[\s*[xXvV✓✔]?\s*\]\s*)?(?:\([A-Ea-e]\)|[A-Ea-e]\s*[\.\):]?)\s*/iu', '', $line);
 
                 $currentQuestion['options'][$optionIndex] = [
                     'content' => $optionContent,
@@ -211,6 +246,16 @@ class WordQuestionImporter
 
                     continue;
                 }
+            }
+
+            if ($currentQuestion && preg_match('/^\[MATCH_PAIR\]\s*(.*?)\s*\[MATCH_SEP\]\s*(.*)$/su', $line, $matchPair)) {
+                $currentQuestion['type'] = 'matching';
+                $currentQuestion['answer'] = 'MATCHING';
+                $currentQuestion['options'][] = [
+                    'left' => trim($matchPair[1]),
+                    'right' => trim($matchPair[2]),
+                ];
+                continue;
             }
 
             if ($currentQuestion && !$hasImage && preg_match('/^(?:Kunci|Jawaban|Answer|Key):\s*(.*)/iu', $cleanLine, $answerMatches)) {
@@ -585,8 +630,12 @@ class WordQuestionImporter
         $upper = strtoupper(trim($cleanLine));
 
         // 1. Deteksi Kata Kunci Pemisah/Stimulus
+        if (str_contains(strtolower($htmlLine), '<table')) {
+            return true;
+        }
+
         if ($cleanLine !== '') {
-            $keywords = ['STIMULUS', 'PERHATIKAN GAMBAR', 'BACALAH TEKS', '---', '==='];
+            $keywords = ['STIMULUS', 'PERHATIKAN ', 'BACALAH ', 'AMATI ', 'CERMATI ', 'SIMAKLAH ', '---', '==='];
             foreach ($keywords as $keyword) {
                 if (str_starts_with($upper, $keyword)) {
                     return true;
@@ -654,6 +703,10 @@ class WordQuestionImporter
             $data['options_grid'] = $data['options'];
         }
 
+        if ($data['type'] === 'matching') {
+            $data['options_matching'] = $data['options'];
+        }
+
         return $data;
     }
 
@@ -680,7 +733,7 @@ class WordQuestionImporter
                 'content' => $data['content'],
                 'type' => $data['type'],
                 'difficulty' => $data['difficulty'] ?? 'easy',
-                'created_by' => auth()->id(),
+                'created_by' => auth()->check() ? auth()->user()->getInstitutionId() : null,
             ]);
 
             if ($data['type'] === 'multiple_choice') {
@@ -739,6 +792,27 @@ class WordQuestionImporter
                         'question_id' => $question->id,
                         'content' => $content,
                         'is_correct' => (int) $data['grid_correct'][$index] === 1,
+                    ]);
+                }
+
+                return;
+            }
+
+            if ($data['type'] === 'matching') {
+                foreach (($data['options_matching'] ?? []) as $pair) {
+                    $left = $pair['left'] ?? '';
+                    $right = $pair['right'] ?? '';
+
+                    if ((trim(strip_tags($left)) === '' && !$this->containsImage($left))
+                        || (trim(strip_tags($right)) === '' && !$this->containsImage($right))) {
+                        continue;
+                    }
+
+                    QuestionOption::create([
+                        'question_id' => $question->id,
+                        'content' => $left,
+                        'match_content' => $right,
+                        'is_correct' => true,
                     ]);
                 }
             }
@@ -849,8 +923,10 @@ class WordQuestionImporter
     {
         return preg_match('/^BAGIAN\s/iu', $line)
             || preg_match('/^ASESMEN\s+SUMATIF/iu', $line)
-            || preg_match('/^Tahun\s+Pelajaran/iu', $line)
-            || preg_match('/^Mata\s+Pelajaran\s*:/iu', $line)
+            || preg_match('/^MATA\s+PELAJARAN\b/iu', $line)
+            || preg_match('/Tahun\s+Pelajaran\s*\d{4}/iu', $line)
+            || preg_match('/^Petunjuk\s*:/iu', $line)
+            || preg_match('/^[\x{2013}\x{2014}-]?\s*Selamat\s+mengerjakan/iu', $line)
             || preg_match('/^Sekolah\s*:/iu', $line)
             || preg_match('/^Guru\s+Mapel\s*:/iu', $line)
             || preg_match('/^Kelas\s*:/iu', $line)
@@ -878,8 +954,8 @@ class WordQuestionImporter
         $answer = strtoupper(trim((string) $answer));
 
         $answer = str_replace(
-            ["\xc2\xa0", '&nbsp;', '；', ';', '/', '|', '，'],
-            [' ', ' ', ',', ',', ',', ',', ','],
+            ["\xc2\xa0", '&nbsp;', '；', ';', '/', '|', '，', "\xe2\x80\x93", "\xe2\x80\x94", '–', '—'],
+            [' ', ' ', ',', ',', ',', ',', ',', ',', ',', ',', ','],
             $answer
         );
 
@@ -887,10 +963,14 @@ class WordQuestionImporter
         $answer = trim($answer);
 
         if (
-            preg_match_all('/\d+\s*[\.]\s*([BSTF])/iu', $answer, $matches)
-            || preg_match_all('/\d+\s*[\)]\s*([BSTF])/iu', $answer, $matches)
+            preg_match_all('/\d+\s*[\.\)\-]\s*([BSTF])/iu', $answer, $matches)
         ) {
             return implode(',', array_map('strtoupper', $matches[1]));
+        }
+
+        // Normalize hyphen separators between boolean/option tokens (e.g. "B - S - B - S")
+        if (preg_match('/^[BSTF\s,\-]+$/iu', $answer) && str_contains($answer, '-')) {
+            $answer = str_replace('-', ',', $answer);
         }
 
         $compact = preg_replace('/\s+/u', '', $answer);
@@ -930,6 +1010,10 @@ class WordQuestionImporter
 
     private function detectQuestionType(?string $answer): string
     {
+        if (strtoupper(trim((string) $answer)) === 'MATCHING') {
+            return 'matching';
+        }
+
         $answer = $this->normalizeAnswer($answer);
 
         if ($answer === '') {
@@ -1029,13 +1113,49 @@ class WordQuestionImporter
         $headerText = implode(' ', $headers);
 
         return str_contains($headerText, 'no')
-            && (str_contains($headerText, 'kunci') || str_contains($headerText, 'answer') || str_contains($headerText, 'key'))
-            && (str_contains($headerText, 'level') || str_contains($headerText, 'kesulitan') || str_contains($headerText, 'difficulty'));
+            && (str_contains($headerText, 'kunci') || str_contains($headerText, 'answer') || str_contains($headerText, 'key'));
+    }
+
+    private function isHeaderMetadataTable($table): bool
+    {
+        $rows = $table->getRows();
+        if (empty($rows)) {
+            return false;
+        }
+
+        $firstCells = $rows[0]->getCells();
+        $firstRowText = '';
+        foreach ($firstCells as $cell) {
+            $firstRowText .= ' ' . strtolower($this->cleanText($this->extractHtmlFromElement($cell)));
+        }
+
+        if (str_contains($firstRowText, 'nama') && (str_contains($firstRowText, 'hari') || str_contains($firstRowText, 'tanggal') || str_contains($firstRowText, 'waktu'))) {
+            return true;
+        }
+
+        if (str_contains($firstRowText, 'materi') && str_contains($firstRowText, 'indikator') && str_contains($firstRowText, 'bentuk soal')) {
+            return true;
+        }
+
+        return false;
     }
 
     private function parseAnswerKeyTable($table): void
     {
-        foreach ($table->getRows() as $rowIndex => $row) {
+        $rows = $table->getRows();
+        $difficultyColIndex = null;
+
+        if (!empty($rows)) {
+            foreach ($rows[0]->getCells() as $colIdx => $cell) {
+                $h = strtolower($this->cleanText($this->extractHtmlFromElement($cell)));
+                if (str_contains($h, 'level') || str_contains($h, 'kesulitan') || str_contains($h, 'difficulty')) {
+                    $difficultyColIndex = $colIdx;
+                    break;
+                }
+            }
+        }
+
+        foreach ($rows as $rowIndex => $row) {
             if ($rowIndex === 0) {
                 continue;
             }
@@ -1048,7 +1168,9 @@ class WordQuestionImporter
 
             $numberText = $this->cleanText($this->extractHtmlFromElement($cells[0]));
             $answerText = $this->cleanText($this->extractHtmlFromElement($cells[1]));
-            $difficultyText = isset($cells[3]) ? $this->cleanText($this->extractHtmlFromElement($cells[3])) : '';
+            $difficultyText = ($difficultyColIndex !== null && isset($cells[$difficultyColIndex]))
+                ? $this->cleanText($this->extractHtmlFromElement($cells[$difficultyColIndex]))
+                : '';
 
             if (!preg_match('/\d+/', $numberText, $numberMatches)) {
                 continue;
@@ -1161,6 +1283,61 @@ class WordQuestionImporter
         return $hasStatement && $hasTrue && $hasFalse;
     }
 
+    private function isMatchingTable($table): bool
+    {
+        $rows = $table->getRows();
+        if (count($rows) < 2) {
+            return false;
+        }
+
+        $firstRowCells = $rows[0]->getCells();
+        if (count($firstRowCells) < 2 || count($firstRowCells) > 3) {
+            return false;
+        }
+
+        $headers = [];
+        foreach ($firstRowCells as $cell) {
+            $headers[] = strtolower($this->cleanText($this->extractHtmlFromElement($cell)));
+        }
+
+        $headerText = implode(' ', $headers);
+        $hasLeft = str_contains($headerText, 'premis')
+            || str_contains($headerText, 'sisi kiri')
+            || str_contains($headerText, 'pernyataan');
+        $hasRight = str_contains($headerText, 'pasangan')
+            || str_contains($headerText, 'sisi kanan')
+            || str_contains($headerText, 'jodoh');
+
+        return $hasLeft && $hasRight;
+    }
+
+    private function convertMatchingTableToLines($table, array &$rawLines): void
+    {
+        foreach ($table->getRows() as $rowIndex => $row) {
+            if ($rowIndex === 0) {
+                continue;
+            }
+
+            $cells = $row->getCells();
+            if (count($cells) < 2) {
+                continue;
+            }
+
+            $leftIndex = count($cells) >= 3 ? 1 : 0;
+            $rightIndex = count($cells) >= 3 ? 2 : 1;
+
+            $left = trim($this->extractHtmlFromElement($cells[$leftIndex]));
+            $right = trim($this->extractHtmlFromElement($cells[$rightIndex]));
+
+            if (($this->cleanText($left) === '' && !$this->containsImage($left))
+                || ($this->cleanText($right) === '' && !$this->containsImage($right))) {
+                continue;
+            }
+
+            $rawLines[] = '[MATCH_PAIR] ' . $left . ' [MATCH_SEP] ' . $right;
+        }
+    }
+
     private function convertGridTableToLines($table, array &$rawLines): void
     {
         $letters = range('A', 'Z');
@@ -1245,7 +1422,14 @@ class WordQuestionImporter
         $html = '';
 
         if ($element instanceof \PhpOffice\PhpWord\Element\Text) {
-            $html .= $element->getText();
+            $html .= htmlspecialchars($element->getText(), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        } elseif ($element instanceof \PhpOffice\PhpWord\Element\ListItemRun) {
+            $prefix = $this->resolveListPrefix($element);
+            $innerHtml = '';
+            foreach ($element->getElements() as $child) {
+                $innerHtml .= $this->extractHtmlFromElement($child);
+            }
+            $html .= $prefix . $innerHtml . '<br>';
         } elseif ($element instanceof \PhpOffice\PhpWord\Element\TextRun) {
             foreach ($element->getElements() as $child) {
                 $html .= $this->extractHtmlFromElement($child);
@@ -1262,22 +1446,88 @@ class WordQuestionImporter
 
             $html .= '<br>';
         } elseif ($element instanceof \PhpOffice\PhpWord\Element\Table) {
+            $tableHtml = '<table class="table table-bordered table-sm my-2"><tbody>';
             foreach ($element->getRows() as $row) {
+                $tableHtml .= '<tr>';
                 foreach ($row->getCells() as $cell) {
-                    $html .= $this->extractHtmlFromElement($cell) . ' ';
+                    $cellHtml = trim($this->extractHtmlFromElement($cell));
+                    $cellHtml = str_replace('<br>', '<br/>', $cellHtml);
+                    $tableHtml .= '<td>' . $cellHtml . '</td>';
                 }
-
-                $html .= '<br>';
+                $tableHtml .= '</tr>';
             }
+            $tableHtml .= '</tbody></table>';
+            $html .= $tableHtml;
         }
 
-        if (method_exists($element, 'getElements') && !($element instanceof \PhpOffice\PhpWord\Element\TextRun)) {
+        if (method_exists($element, 'getElements')
+            && !($element instanceof \PhpOffice\PhpWord\Element\TextRun)
+            && !($element instanceof \PhpOffice\PhpWord\Element\ListItemRun)) {
             foreach ($element->getElements() as $child) {
                 $html .= $this->extractHtmlFromElement($child);
             }
         }
 
         return $html;
+    }
+
+    private function resolveListPrefix(\PhpOffice\PhpWord\Element\ListItemRun $element): string
+    {
+        $style = $element->getStyle();
+        $numStyleName = $style ? $style->getNumStyle() : null;
+        $depth = (int) $element->getDepth();
+
+        $format = 'bullet';
+        $start = 1;
+
+        if ($numStyleName) {
+            $numbering = \PhpOffice\PhpWord\Style::getStyle($numStyleName);
+            if ($numbering instanceof \PhpOffice\PhpWord\Style\Numbering) {
+                $levels = $numbering->getLevels();
+                if (isset($levels[$depth])) {
+                    $format = $levels[$depth]->getFormat() ?: 'bullet';
+                    $start = (int) ($levels[$depth]->getStart() ?: 1);
+                }
+            }
+        } elseif ($style) {
+            $listType = $style->getListType();
+            if ($listType === \PhpOffice\PhpWord\Style\ListItem::TYPE_NUMBER
+                || $listType === \PhpOffice\PhpWord\Style\ListItem::TYPE_NUMBER_NESTED) {
+                $format = 'decimal';
+            } elseif ($listType === \PhpOffice\PhpWord\Style\ListItem::TYPE_ALPHANUM) {
+                $format = $depth === 1 ? 'lowerLetter' : 'decimal';
+            }
+        }
+
+        $counterKey = ($numStyleName ?: 'default') . '_d' . $depth;
+        if (!isset($this->listCounters[$counterKey])) {
+            $this->listCounters[$counterKey] = $start;
+        } else {
+            $this->listCounters[$counterKey]++;
+        }
+
+        // Reset any deeper nested list counters when parent increments
+        foreach (array_keys($this->listCounters) as $k) {
+            if (str_starts_with($k, ($numStyleName ?: 'default') . '_d')) {
+                $d = (int) substr($k, strrpos($k, '_d') + 2);
+                if ($d > $depth) {
+                    unset($this->listCounters[$k]);
+                }
+            }
+        }
+
+        $count = $this->listCounters[$counterKey];
+
+        if ($format === 'decimal') {
+            return $count . '. ';
+        }
+
+        if ($format === 'upperLetter' || $format === 'lowerLetter') {
+            $letter = chr(64 + (($count - 1) % 26) + 1);
+            return $letter . '. ';
+        }
+
+        return '[LIST_ITEM_MARKER] ';
     }
 
     private function processImage($imageElement): string
