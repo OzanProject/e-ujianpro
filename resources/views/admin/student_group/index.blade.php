@@ -5,8 +5,40 @@
 
 @section('content')
 <div class="row">
+    @if($unsyncedStudentsCount > 0 || $studentsMissingKelasCount > 0)
+        <div class="col-12 mb-3">
+            <div class="alert alert-warning shadow-sm border-0 d-flex flex-column flex-md-row align-items-md-center justify-content-between mb-0">
+                <div class="mb-2 mb-md-0 pr-md-3">
+                    <h6 class="font-weight-bold mb-1">
+                        <i class="fas fa-sync-alt mr-1"></i> Ditemukan Data Kelas Belum Sinkron dengan Kelompok
+                    </h6>
+                    <p class="mb-0 small">
+                        @if($unsyncedStudentsCount > 0)
+                            Ada <strong>{{ $unsyncedStudentsCount }} peserta</strong> di menu
+                            <a href="{{ route('admin.student.index') }}" class="font-weight-bold text-dark text-underline">Data Peserta</a>
+                            yang sudah memiliki kolom Kelas
+                            @if($unsyncedClasses->isNotEmpty())
+                                (<strong>{{ $unsyncedClasses->take(8)->implode(', ') }}</strong>@if($unsyncedClasses->count() > 8), dan {{ $unsyncedClasses->count() - 8 }} lainnya @endif)
+                            @endif
+                            tetapi belum tertaut ke Kelompok (Rombel).
+                        @endif
+                        @if($studentsMissingKelasCount > 0)
+                            Ada <strong>{{ $studentsMissingKelasCount }} peserta</strong> yang sudah masuk Kelompok tetapi kolom Kelas-nya masih kosong.
+                        @endif
+                    </p>
+                </div>
+                <form action="{{ route('admin.student_group.sync') }}" method="POST" class="flex-shrink-0">
+                    @csrf
+                    <button type="submit" class="btn btn-dark btn-sm font-weight-bold shadow-sm">
+                        <i class="fas fa-magic mr-1"></i> Sinkronkan Otomatis Sekarang
+                    </button>
+                </form>
+            </div>
+        </div>
+    @endif
+
     <div class="col-md-4">
-        <div class="card card-primary card-outline">
+        <div class="card card-primary card-outline shadow-sm">
             <div class="card-header">
                 <h3 class="card-title">Tambah Kelompok Baru</h3>
             </div>
@@ -15,89 +47,159 @@
                     @csrf
                     <div class="form-group">
                         <label>Nama Kelompok (Kelas)</label>
-                        <input type="text" name="name" class="form-control" placeholder="Contoh: XII IPA 1" required>
+                        <input type="text"
+                               name="name"
+                               value="{{ old('name') }}"
+                               class="form-control @error('name') is-invalid @enderror"
+                               placeholder="Contoh: VII-A atau XII IPA 1"
+                               required>
+                        @error('name')
+                            <span class="invalid-feedback">{{ $message }}</span>
+                        @enderror
+                        <small class="form-text text-muted">
+                            Jika ada peserta dengan nama kelas yang sama dan belum memiliki kelompok, mereka akan otomatis ditautkan.
+                        </small>
                     </div>
-                    <button type="submit" class="btn btn-primary btn-block"><i class="fas fa-plus"></i> Tambah</button>
+                    <button type="submit" class="btn btn-primary btn-block">
+                        <i class="fas fa-plus mr-1"></i> Tambah
+                    </button>
                 </form>
             </div>
         </div>
     </div>
 
     <div class="col-md-8">
-        <div class="card">
-            <div class="card-header">
-                <h3 class="card-title">Daftar Kelompok Peserta</h3>
+        <div class="card shadow-sm">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h3 class="card-title mb-0">Daftar Kelompok Peserta</h3>
+                <form action="{{ route('admin.student_group.sync') }}" method="POST" class="ml-auto">
+                    @csrf
+                    <button type="submit" class="btn btn-outline-primary btn-xs" title="Tarik daftar kelas yang sudah ada di Data Peserta">
+                        <i class="fas fa-sync-alt mr-1"></i> Sinkronkan dari Data Peserta
+                    </button>
+                </form>
             </div>
             <div class="card-body p-0">
                 @if(session('success'))
-                    <div class="alert alert-success m-2">{{ session('success') }}</div>
+                    <div class="alert alert-success m-3 mb-2">
+                        <i class="fas fa-check-circle mr-1"></i> {{ session('success') }}
+                    </div>
+                @endif
+                @if(session('info'))
+                    <div class="alert alert-info m-3 mb-2">
+                        <i class="fas fa-info-circle mr-1"></i> {{ session('info') }}
+                    </div>
                 @endif
                 @if(session('error'))
-                    <div class="alert alert-danger m-2">{{ session('error') }}</div>
+                    <div class="alert alert-danger m-3 mb-2">
+                        <i class="fas fa-exclamation-triangle mr-1"></i> {{ session('error') }}
+                    </div>
                 @endif
 
-                <table class="table table-striped">
-                    <thead>
-                        <tr>
-                            <th style="width: 10px">#</th>
-                            <th>Nama Kelompok</th>
-                            <th>Jumlah Peserta</th>
-                            <th style="width: 150px">Aksi</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @forelse($groups as $group)
+                <div class="table-responsive">
+                    <table class="table table-striped table-hover mb-0">
+                        <thead>
                             <tr>
-                                <td>{{ $loop->iteration }}</td>
-                                <td>{{ $group->name }}</td>
-                                <td><span class="badge badge-info">{{ $group->students_count }} Siswa</span></td>
-                                <td>
-                                    <button class="btn btn-warning btn-xs" data-toggle="modal" data-target="#editModal{{ $group->id }}">
-                                        <i class="fas fa-edit"></i> Edit
-                                    </button>
-                                    <form action="{{ route('admin.student_group.destroy', $group->id) }}" method="POST" class="d-inline" onsubmit="return confirm('Hapus kelompok ini?')">
-                                        @csrf
-                                        @method('DELETE')
-                                        <button class="btn btn-danger btn-xs"><i class="fas fa-trash"></i> Hapus</button>
-                                    </form>
+                                <th style="width: 45px">#</th>
+                                <th>Nama Kelompok (Kelas)</th>
+                                <th>Jumlah Peserta</th>
+                                <th style="width: 220px" class="text-center">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @forelse($groups as $group)
+                                <tr>
+                                    <td class="align-middle">{{ $loop->iteration }}</td>
+                                    <td class="align-middle font-weight-bold">{{ $group->name }}</td>
+                                    <td class="align-middle">
+                                        <a href="{{ route('admin.student.index', ['student_group_id' => $group->id]) }}"
+                                           class="badge badge-info px-2 py-1"
+                                           title="Lihat daftar peserta di kelompok ini">
+                                            {{ $group->students_count }} Siswa
+                                        </a>
+                                    </td>
+                                    <td class="align-middle text-center">
+                                        <a href="{{ route('admin.student.index', ['student_group_id' => $group->id]) }}"
+                                           class="btn btn-info btn-xs"
+                                           title="Lihat Peserta">
+                                            <i class="fas fa-users"></i> Peserta
+                                        </a>
+                                        <button type="button"
+                                                class="btn btn-warning btn-xs"
+                                                data-toggle="modal"
+                                                data-target="#editModal{{ $group->id }}">
+                                            <i class="fas fa-edit"></i> Edit
+                                        </button>
+                                        <form action="{{ route('admin.student_group.destroy', $group->id) }}"
+                                              method="POST"
+                                              class="d-inline"
+                                              onsubmit="return confirm('Hapus kelompok ini?')">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit"
+                                                    class="btn btn-danger btn-xs"
+                                                    @if($group->students_count > 0) disabled title="Pindahkan atau kosongkan peserta di kelompok ini terlebih dahulu" @endif>
+                                                <i class="fas fa-trash"></i> Hapus
+                                            </button>
+                                        </form>
 
-                                    <!-- Modal Edit -->
-                                    <div class="modal fade" id="editModal{{ $group->id }}">
-                                        <div class="modal-dialog">
-                                            <div class="modal-content">
-                                                <div class="modal-header">
-                                                    <h4 class="modal-title">Edit Kelompok</h4>
-                                                    <button type="button" class="close" data-dismiss="modal" aria-label="Close">
-                                                        <span aria-hidden="true">&times;</span>
-                                                    </button>
-                                                </div>
-                                                <form action="{{ route('admin.student_group.update', $group->id) }}" method="POST">
-                                                    @csrf
-                                                    @method('PUT')
-                                                    <div class="modal-body">
-                                                        <div class="form-group">
-                                                            <label>Nama Kelompok</label>
-                                                            <input type="text" name="name" class="form-control" value="{{ $group->name }}" required>
+                                        <!-- Modal Edit -->
+                                        <div class="modal fade text-left" id="editModal{{ $group->id }}">
+                                            <div class="modal-dialog">
+                                                <div class="modal-content">
+                                                    <div class="modal-header">
+                                                        <h4 class="modal-title">Edit Kelompok</h4>
+                                                        <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+                                                            <span aria-hidden="true">&times;</span>
+                                                        </button>
+                                                    </div>
+                                                    <form action="{{ route('admin.student_group.update', $group->id) }}" method="POST">
+                                                        @csrf
+                                                        @method('PUT')
+                                                        <div class="modal-body">
+                                                            <div class="form-group">
+                                                                <label>Nama Kelompok</label>
+                                                                <input type="text" name="name" class="form-control" value="{{ $group->name }}" required>
+                                                            </div>
+                                                            @if($group->students_count > 0)
+                                                                <div class="form-check">
+                                                                    <input type="hidden" name="sync_student_kelas" value="0">
+                                                                    <input type="checkbox"
+                                                                           name="sync_student_kelas"
+                                                                           value="1"
+                                                                           class="form-check-input"
+                                                                           id="syncKelas{{ $group->id }}"
+                                                                           checked>
+                                                                    <label class="form-check-label" for="syncKelas{{ $group->id }}">
+                                                                        Selaraskan kolom Kelas pada {{ $group->students_count }} peserta di kelompok ini
+                                                                    </label>
+                                                                </div>
+                                                            @endif
                                                         </div>
-                                                    </div>
-                                                    <div class="modal-footer justify-content-between">
-                                                        <button type="button" class="btn btn-default" data-dismiss="modal">Batal</button>
-                                                        <button type="submit" class="btn btn-primary">Simpan Perubahan</button>
-                                                    </div>
-                                                </form>
+                                                        <div class="modal-footer justify-content-between">
+                                                            <button type="button" class="btn btn-default" data-dismiss="modal">Batal</button>
+                                                            <button type="submit" class="btn btn-primary">Simpan Perubahan</button>
+                                                        </div>
+                                                    </form>
+                                                </div>
                                             </div>
                                         </div>
-                                    </div>
-                                    <!-- /Modal -->
-                                </td>
-                            </tr>
-                        @empty
-                            <tr>
-                                <td colspan="4" class="text-center">Belum ada kelompok peserta.</td>
-                            </tr>
-                        @endforelse
-                    </tbody>
-                </table>
+                                        <!-- /Modal -->
+                                    </td>
+                                </tr>
+                            @empty
+                                <tr>
+                                    <td colspan="4" class="text-center py-4 text-muted">
+                                        Belum ada kelompok peserta.
+                                        @if($unsyncedStudentsCount > 0)
+                                            Klik tombol <strong>Sinkronkan Otomatis Sekarang</strong> di atas untuk menarik kelas dari Data Peserta.
+                                        @endif
+                                    </td>
+                                </tr>
+                            @endforelse
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </div>
     </div>

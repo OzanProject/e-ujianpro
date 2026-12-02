@@ -12,6 +12,28 @@ class StudentGroup extends Model
 
     protected $fillable = ['name', 'created_by'];
 
+    /**
+     * Resolve existing group case-insensitively for an institution or create a new one.
+     */
+    public static function resolveOrCreateForInstitution(string $name, int $institutionId): self
+    {
+        $normalized = trim(preg_replace('/\s+/', ' ', $name));
+
+        $existing = static::withoutGlobalScope('created_by')
+            ->where('created_by', $institutionId)
+            ->whereRaw('LOWER(name) = ?', [mb_strtolower($normalized)])
+            ->first();
+
+        if ($existing) {
+            return $existing;
+        }
+
+        return static::withoutGlobalScope('created_by')->create([
+            'name' => $normalized,
+            'created_by' => $institutionId,
+        ]);
+    }
+
     public function students()
     {
         return $this->hasMany(Student::class);

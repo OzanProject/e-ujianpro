@@ -12,6 +12,7 @@ use Illuminate\Support\Str;
 class StudentsImport implements ToModel, WithHeadingRow
 {
     protected $studentGroupId;
+    protected $institutionId;
     protected $currentCount = 0;
     protected $maxStudents;
     public $skippedCount = 0;
@@ -21,8 +22,12 @@ class StudentsImport implements ToModel, WithHeadingRow
     public function __construct($studentGroupId = null)
     {
         $this->studentGroupId = $studentGroupId;
-        $this->maxStudents = auth()->user()->max_students;
-        $this->currentCount = auth()->user()->students()->count();
+        $user = auth()->user();
+        $this->institutionId = (int) $user->getInstitutionId();
+        $this->maxStudents = $user->max_students;
+        $this->currentCount = Student::withoutGlobalScope('created_by')
+            ->where('created_by', $this->institutionId)
+            ->count();
     }
 
     /**
@@ -70,7 +75,7 @@ class StudentsImport implements ToModel, WithHeadingRow
             $student = new Student();
             $student->nis = $nis;
             $student->user_id = $user->id;
-            $student->created_by = auth()->id(); // Fix: assign creator
+            $student->created_by = $this->institutionId; // Fix: assign institution owner
             
             // Increment local counter since we are adding a NEW student
             $this->currentCount++;
@@ -84,7 +89,7 @@ class StudentsImport implements ToModel, WithHeadingRow
         $student->email = $user->email;
         $student->password = $user->password; // Keep synced
         $student->password_text = $student->password_text ?: $password_text; // Keep cleartext for cards
-        $student->kelas = $row['kelas'] ?? $student->kelas;
+        $student->kelas = isset($row['kelas']) && trim((string) $row['kelas']) !== '' ? trim((string) $row['kelas']) : $student->kelas;
         $student->jurusan = $row['jurusan'] ?? $student->jurusan;
         $student->participant_number = isset($row['no_peserta']) ? trim($row['no_peserta']) : $student->participant_number;
         
@@ -98,28 +103,45 @@ class StudentsImport implements ToModel, WithHeadingRow
                 return null; 
             }
 
-            $student->created_by = auth()->id();
+            $student->created_by = $this->institutionId;
             $this->currentCount++; // Increment count because we just acquired a new student
         }
 
-        // Only update group if provided/selected
+        // Only update group if provided/selected, or auto-sync from kelas column
         if ($this->studentGroupId) {
-            $student->student_group_id = $this->studentGroupId;
+            $group = \App\Models\StudentGroup::withoutGlobalScope('created_by')
+                ->where('created_by', $this->institutionId)
+                ->find($this->studentGroupId);
+            if ($group) {
+                $student->student_group_id = $group->id;
+                if (empty(trim((string) $student->kelas))) {
+                    $student->kelas = $group->name;
+                }
+            }
         } elseif (!empty($row['kelompok_opsional'])) {
-            // Find/Create Group by Name (Scoped)
-            $groupName = trim($row['kelompok_opsional']);
-            $group = \App\Models\StudentGroup::firstOrCreate(
-                ['name' => $groupName, 'created_by' => auth()->id()],
-                ['created_by' => auth()->id()]
+            $group = \App\Models\StudentGroup::resolveOrCreateForInstitution(
+                (string) $row['kelompok_opsional'],
+                $this->institutionId
             );
             $student->student_group_id = $group->id;
+            if (empty(trim((string) $student->kelas))) {
+                $student->kelas = $group->name;
+            }
+        } elseif (!empty(trim((string) $student->kelas)) && empty($student->student_group_id)) {
+            $group = \App\Models\StudentGroup::resolveOrCreateForInstitution(
+                (string) $student->kelas,
+                $this->institutionId
+            );
+            $student->student_group_id = $group->id;
+            $student->kelas = $group->name;
         }
 
         // Handle Exam Room
         if (!empty($row['ruangan_opsional'])) {
             $roomName = trim($row['ruangan_opsional']);
-            $room = \App\Models\ExamRoom::where('name', $roomName)
-                        ->where('created_by', auth()->id())
+            $room = \App\Models\ExamRoom::withoutGlobalScope('created_by')
+                        ->where('name', $roomName)
+                        ->where('created_by', $this->institutionId)
                         ->first();
             if ($room) {
                 $student->exam_room_id = $room->id;

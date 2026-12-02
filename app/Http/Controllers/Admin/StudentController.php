@@ -93,9 +93,37 @@ class StudentController extends Controller
      */
     public function create()
     {
-        $groups = StudentGroup::all();
+        $groups = StudentGroup::sortCollection(StudentGroup::all());
         $rooms = \App\Models\ExamRoom::all();
         return view('admin.student.create', compact('groups', 'rooms'));
+    }
+
+    /**
+     * Resolve and synchronize student_group_id and kelas within the institution.
+     */
+    protected function resolveClassAndGroup(Request $request, int $institutionId): array
+    {
+        $studentGroupId = $request->filled('student_group_id') ? (int) $request->input('student_group_id') : null;
+        $kelas = trim(preg_replace('/\s+/', ' ', (string) $request->input('kelas', '')));
+
+        if ($studentGroupId) {
+            $group = StudentGroup::withoutGlobalScope('created_by')
+                ->where('created_by', $institutionId)
+                ->find($studentGroupId);
+
+            if ($group && $kelas === '') {
+                $kelas = $group->name;
+            }
+        } elseif ($kelas !== '') {
+            $group = StudentGroup::resolveOrCreateForInstitution($kelas, $institutionId);
+            $studentGroupId = $group->id;
+            $kelas = $group->name;
+        }
+
+        return [
+            'student_group_id' => $studentGroupId,
+            'kelas' => $kelas !== '' ? $kelas : null,
+        ];
     }
 
     /**
@@ -103,14 +131,16 @@ class StudentController extends Controller
      */
     public function store(Request $request)
     {
+        $institutionId = (int) auth()->user()->getInstitutionId();
+
         $request->validate([
             'name' => 'required|string|max:255',
             'gender' => 'nullable|in:L,P',
             'nis' => [
                 'required', 
                 'string', 
-                Rule::unique('students')->where(function ($query) {
-                    return $query->where('created_by', auth()->user()->getInstitutionId());
+                Rule::unique('students')->where(function ($query) use ($institutionId) {
+                    return $query->where('created_by', $institutionId);
                 })
             ], // Scoped Unique
             'nisn' => 'nullable|string',
@@ -118,7 +148,10 @@ class StudentController extends Controller
             'password' => 'required|string|min:6',
             'kelas' => 'nullable|string',
             'jurusan' => 'nullable|string',
-            'student_group_id' => 'nullable|exists:student_groups,id',
+            'student_group_id' => [
+                'nullable',
+                Rule::exists('student_groups', 'id')->where(fn ($query) => $query->where('created_by', $institutionId)),
+            ],
             'photo' => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
         ]);
 
@@ -126,6 +159,8 @@ class StudentController extends Controller
         if (!auth()->user()->canAddStudents(1)) {
             return redirect()->back()->withInput()->with('error', 'Gagal menambah peserta. Kuota siswa untuk lembaga Anda telah habis. Silakan hubungi Administrator untuk upgrade.');
         }
+
+        $resolved = $this->resolveClassAndGroup($request, $institutionId);
 
         $data = [
             'name' => $request->name,
@@ -135,11 +170,11 @@ class StudentController extends Controller
             'participant_number' => $request->participant_number,
             'password' => Hash::make($request->password),
             'password_text' => $request->password,
-            'kelas' => $request->kelas,
+            'kelas' => $resolved['kelas'],
             'jurusan' => $request->jurusan,
-            'student_group_id' => $request->student_group_id,
+            'student_group_id' => $resolved['student_group_id'],
             'exam_room_id' => $request->exam_room_id,
-            'created_by' => auth()->user()->getInstitutionId(), // Set Creator
+            'created_by' => $institutionId, // Set Creator
         ];
 
         if ($request->hasFile('photo')) {
@@ -167,7 +202,7 @@ class StudentController extends Controller
     public function edit(string $id)
     {
         $student = Student::findOrFail($id);
-        $groups = StudentGroup::all();
+        $groups = StudentGroup::sortCollection(StudentGroup::all());
         $rooms = \App\Models\ExamRoom::all();
         return view('admin.student.edit', compact('student', 'groups', 'rooms'));
     }
@@ -178,6 +213,7 @@ class StudentController extends Controller
     public function update(Request $request, string $id)
     {
         $student = Student::findOrFail($id);
+        $institutionId = (int) auth()->user()->getInstitutionId();
 
         $request->validate([
             'name' => 'required|string|max:255',
@@ -185,8 +221,8 @@ class StudentController extends Controller
             'nis' => [
                 'required', 
                 'string', 
-                Rule::unique('students')->where(function ($query) {
-                    return $query->where('created_by', auth()->user()->getInstitutionId());
+                Rule::unique('students')->where(function ($query) use ($institutionId) {
+                    return $query->where('created_by', $institutionId);
                 })->ignore($student->id)
             ],
             'nisn' => 'nullable|string',
@@ -194,9 +230,14 @@ class StudentController extends Controller
             'password' => 'nullable|string|min:6',
             'kelas' => 'nullable|string',
             'jurusan' => 'nullable|string',
-            'student_group_id' => 'nullable|exists:student_groups,id',
+            'student_group_id' => [
+                'nullable',
+                Rule::exists('student_groups', 'id')->where(fn ($query) => $query->where('created_by', $institutionId)),
+            ],
             'photo' => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
         ]);
+
+        $resolved = $this->resolveClassAndGroup($request, $institutionId);
 
         $data = [
             'name' => $request->name,
@@ -204,9 +245,9 @@ class StudentController extends Controller
             'nis' => $request->nis,
             'nisn' => $request->nisn,
             'participant_number' => $request->participant_number,
-            'kelas' => $request->kelas,
+            'kelas' => $resolved['kelas'],
             'jurusan' => $request->jurusan,
-            'student_group_id' => $request->student_group_id,
+            'student_group_id' => $resolved['student_group_id'],
             'exam_room_id' => $request->exam_room_id,
         ];
 
@@ -384,10 +425,14 @@ class StudentController extends Controller
     {
         // Mencegah timeout di shared hosting (300 detik atau unlimited)
         set_time_limit(0);
+        $institutionId = (int) auth()->user()->getInstitutionId();
 
         $request->validate([
             'file' => 'required|mimes:xlsx,xls,csv',
-            'student_group_id' => 'nullable|exists:student_groups,id',
+            'student_group_id' => [
+                'nullable',
+                Rule::exists('student_groups', 'id')->where(fn ($query) => $query->where('created_by', $institutionId)),
+            ],
             'use_queue' => 'nullable|boolean'
         ]);
 

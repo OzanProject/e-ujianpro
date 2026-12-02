@@ -120,6 +120,7 @@ Route::middleware(['auth', 'role:admin_lembaga,operator,pengajar'])->group(funct
     Route::resource('teacher', \App\Http\Controllers\Admin\TeacherController::class)->names('admin.teacher');
 
     // Route Student Group
+    Route::post('student_group/sync-from-students', [\App\Http\Controllers\Admin\StudentGroupController::class, 'syncFromStudents'])->name('admin.student_group.sync');
     Route::resource('student_group', \App\Http\Controllers\Admin\StudentGroupController::class)->except(['create', 'edit', 'show'])->names('admin.student_group');
 
     // Route Learning Materials (Modul)
