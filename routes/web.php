@@ -164,7 +164,7 @@ Route::group(['prefix' => '{subdomain}', 'middleware' => ['tenant']], function (
     Route::get('/', [App\Http\Controllers\InstitutionLandingController::class, 'index'])->name('institution.landing');
 });
 
-Route::group(['prefix' => '{subdomain}/proctor', 'middleware' => ['auth', 'role:proctor,admin_lembaga,pengajar,operator', 'tenant'], 'as' => 'proctor.'], function () {
+Route::group(['prefix' => '{subdomain}/proctor', 'middleware' => ['auth', 'role:proctor,admin_lembaga,pengajar,operator,super_admin', 'tenant'], 'as' => 'proctor.'], function () {
     Route::get('/dashboard', [\App\Http\Controllers\Proctor\DashboardController::class, 'index'])->name('dashboard');
     Route::get('/monitor/{session}', [\App\Http\Controllers\Proctor\MonitorController::class, 'show'])->name('monitor.show');
     Route::get('/monitor/{session}/data', [\App\Http\Controllers\Proctor\MonitorController::class, 'getData'])->name('monitor.data');

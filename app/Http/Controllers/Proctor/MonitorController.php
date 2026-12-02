@@ -9,9 +9,38 @@ use Illuminate\Http\Request;
 
 class MonitorController extends Controller
 {
+    protected function authorizeSessionAccess(ExamSession $session): void
+    {
+        $proctor = auth()->user();
+
+        if ($proctor->role === 'super_admin') {
+            return;
+        }
+
+        $institutionId = (int) $proctor->getInstitutionId();
+        $ownerId = (int) ($session->subject?->created_by ?? $session->created_by);
+
+        if ($ownerId !== $institutionId) {
+            abort(403, 'Akses Ditolak.');
+        }
+
+        if ($proctor->role === 'pengajar') {
+            $teachesSubject = $proctor->subjects()->where('subjects.id', $session->subject_id)->exists();
+            $assignedProctor = \DB::table('exam_session_proctors')
+                ->where('exam_session_id', $session->id)
+                ->where('user_id', $proctor->id)
+                ->exists();
+
+            if (!$teachesSubject && !$assignedProctor) {
+                abort(403, 'Akses Ditolak.');
+            }
+        }
+    }
+
     public function show($subdomain, $id)
     {
-        $session = ExamSession::findOrFail($id);
+        $session = ExamSession::with('subject')->findOrFail($id);
+        $this->authorizeSessionAccess($session);
         $proctor = auth()->user();
         
         $query = ExamAttempt::where('exam_session_id', $id)
@@ -39,7 +68,8 @@ class MonitorController extends Controller
 
     public function getData($subdomain, $id)
     {
-        $session = ExamSession::findOrFail($id);
+        $session = ExamSession::with('subject')->findOrFail($id);
+        $this->authorizeSessionAccess($session);
         $proctor = auth()->user();
         
         $adminId = $proctor->getInstitutionId();
@@ -99,7 +129,7 @@ class MonitorController extends Controller
                 return [
                     'id' => $attempt->id,
                     'student_name' => $student->name ?? 'Unknown',
-                    'student_number' => $student->nisn ?? '-',
+                    'student_number' => $student->nis ?: ($student->nisn ?: '-'),
                     'start_time' => $attempt->start_time ? $attempt->start_time->format('H:i:s') : '-',
                     'status' => $attempt->status,
                     'score' => is_numeric($attempt->score) ? number_format($attempt->score, 2) : ($attempt->score ?? '-'),
@@ -112,7 +142,7 @@ class MonitorController extends Controller
                 return [
                     'id' => 'student_' . $student->id, // Fake ID so it doesn't break JS
                     'student_name' => $student->name ?? 'Unknown',
-                    'student_number' => $student->nisn ?? '-',
+                    'student_number' => $student->nis ?: ($student->nisn ?: '-'),
                     'start_time' => '-',
                     'status' => 'Belum Mulai',
                     'score' => '-',
@@ -129,7 +159,18 @@ class MonitorController extends Controller
 
     public function reset($subdomain, $id)
     {
-        $attempt = ExamAttempt::findOrFail($id);
+        $attempt = ExamAttempt::withoutGlobalScope('created_by')
+            ->with('examSession.subject')
+            ->findOrFail($id);
+
+        if ($attempt->examSession) {
+            $this->authorizeSessionAccess($attempt->examSession);
+        } else {
+            $proctor = auth()->user();
+            if ($proctor->role !== 'super_admin' && (int) $attempt->created_by !== (int) $proctor->getInstitutionId()) {
+                abort(403, 'Akses Ditolak.');
+            }
+        }
         // Reset status to in_progress and update start_time to now() so their duration timer resets
         $attempt->status = 'in_progress';
         $attempt->start_time = now();
@@ -160,8 +201,9 @@ class MonitorController extends Controller
             ->with('examSession.subject')
             ->findOrFail($id);
 
-        $subjectOwnerId = $attempt->examSession?->subject?->created_by ?? $attempt->created_by;
-        if ($subjectOwnerId && (int) $subjectOwnerId !== (int) $institutionId && $proctor->role !== 'super_admin') {
+        if ($attempt->examSession) {
+            $this->authorizeSessionAccess($attempt->examSession);
+        } elseif ((int) $attempt->created_by !== (int) $institutionId && $proctor->role !== 'super_admin') {
             abort(403, 'Akses Ditolak.');
         }
 

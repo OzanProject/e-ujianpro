@@ -3,87 +3,139 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
-use Illuminate\Http\Request;
-
 use App\Models\ExamSession;
 use App\Models\Subject;
+use Illuminate\Http\Request;
 
 class MonitoringController extends Controller
 {
-    protected function getBaseRoute()
+    protected function getBaseRoute(): string
     {
         return auth()->user()->role === 'pengajar' ? 'pengajar.monitoring' : 'admin.monitoring';
     }
 
-    public function index(Request $request)
+    protected function getAccessibleSubjects()
     {
         $user = auth()->user();
 
-        // Scope by Subjects owned by this user (Admin Lembaga) or Assigned (Teacher)
         if ($user->role === 'pengajar') {
-            $subjectIds = $user->subjects->pluck('id');
-        } else {
-            // Admin/Operator: Filter by their subjects
-            $creatorId = $user->role === 'operator' ? $user->created_by : $user->id;
-            $subjectIds = Subject::where('created_by', $creatorId)->pluck('id');
+            return $user->subjects()->orderBy('name')->get();
         }
 
-        $query = ExamSession::whereIn('subject_id', $subjectIds)->with(['subject', 'examPackage']);
+        if ($user->role === 'super_admin') {
+            return Subject::orderBy('name')->get();
+        }
 
-        // Filter Search
+        return Subject::where('created_by', $user->getInstitutionId())
+            ->orderBy('name')
+            ->get();
+    }
+
+    public function index(Request $request)
+    {
+        $subjects = $this->getAccessibleSubjects();
+        $subjectIds = $subjects->pluck('id');
+        $now = now();
+
+        $query = ExamSession::query()
+            ->whereIn('subject_id', $subjectIds)
+            ->with(['subject.creator.institution', 'examPackage'])
+            ->withCount([
+                'attempts',
+                'attempts as active_attempts_count' => fn ($q) => $q->where('status', 'in_progress'),
+                'attempts as completed_attempts_count' => fn ($q) => $q->where('status', 'completed'),
+            ]);
+
         if ($request->filled('search')) {
-            $query->where(function($q) use ($request) {
-                $q->where('title', 'like', '%' . $request->search . '%')
-                  ->orWhere('token', 'like', '%' . $request->search . '%')
-                  ->orWhere('target_kelas', 'like', '%' . $request->search . '%');
+            $search = trim($request->search);
+            $query->where(function ($q) use ($search) {
+                $q->where('title', 'like', "%{$search}%")
+                    ->orWhere('token', 'like', "%{$search}%")
+                    ->orWhere('target_kelas', 'like', "%{$search}%")
+                    ->orWhereHas('subject', function ($sq) use ($search) {
+                        $sq->where('name', 'like', "%{$search}%");
+                    });
             });
         }
 
-        // Filter Subject
         if ($request->filled('subject_id')) {
             $query->where('subject_id', $request->subject_id);
         }
 
-        // Filter Status
+        if ($request->filled('target_kelas')) {
+            $query->where('target_kelas', $request->target_kelas);
+        }
+
         if ($request->filled('status')) {
-            $now = now();
             if ($request->status === 'active') {
-                $query->where('start_time', '<=', $now)->where('end_time', '>=', $now);
+                $query->where('is_active', true)
+                    ->where('start_time', '<=', $now)
+                    ->where('end_time', '>=', $now);
             } elseif ($request->status === 'upcoming') {
-                $query->where('start_time', '>', $now);
+                $query->where('is_active', true)
+                    ->where('start_time', '>', $now);
             } elseif ($request->status === 'completed') {
-                $query->where('end_time', '<', $now);
+                $query->where('is_active', true)
+                    ->where('end_time', '<', $now);
+            } elseif ($request->status === 'inactive') {
+                $query->where('is_active', false);
             }
         }
 
-        // Sorting
+        $subjectNameSubquery = Subject::withoutGlobalScopes()
+            ->select('name')
+            ->whereColumn('subjects.id', 'exam_sessions.subject_id')
+            ->limit(1);
+
         $sort = $request->get('sort', 'default');
-        if ($sort === 'default') {
-            $now = now()->toDateTimeString();
-            $query->orderByRaw("
-                CASE 
-                    WHEN end_time < '{$now}' THEN 1
-                    WHEN start_time <= '{$now}' AND end_time >= '{$now}' THEN 2
-                    ELSE 3
-                END ASC
-            ")->orderBy('end_time', 'desc');
-        } elseif ($sort === 'latest') {
-            $query->latest();
-        } elseif ($sort === 'oldest') {
-            $query->oldest();
-        } elseif ($sort === 'start_asc') {
-            $query->orderBy('start_time', 'asc');
-        } elseif ($sort === 'start_desc') {
-            $query->orderBy('start_time', 'desc');
-        } else {
-            $query->latest();
+        switch ($sort) {
+            case 'subject_asc':
+                $query->orderBy($subjectNameSubquery, 'asc')->orderBy('start_time', 'asc');
+                break;
+            case 'subject_desc':
+                $query->orderBy($subjectNameSubquery, 'desc')->orderBy('start_time', 'asc');
+                break;
+            case 'latest':
+                $query->orderBy('created_at', 'desc')->orderBy('id', 'desc');
+                break;
+            case 'oldest':
+                $query->orderBy('created_at', 'asc')->orderBy('id', 'asc');
+                break;
+            case 'start_asc':
+                $query->orderBy('start_time', 'asc');
+                break;
+            case 'start_desc':
+                $query->orderBy('start_time', 'desc');
+                break;
+            case 'default':
+            default:
+                $sort = 'default';
+                $nowStr = $now->toDateTimeString();
+                $query->orderByRaw(
+                    'CASE
+                        WHEN is_active = 1 AND start_time <= ? AND end_time >= ? THEN 1
+                        WHEN is_active = 1 AND start_time > ? THEN 2
+                        WHEN is_active = 1 AND end_time < ? THEN 3
+                        ELSE 4
+                    END ASC',
+                    [$nowStr, $nowStr, $nowStr, $nowStr]
+                )->orderBy('start_time', 'asc');
+                break;
         }
 
-        $sessions = $query->paginate(10)->withQueryString();
-        
-        $subjects = Subject::whereIn('id', $subjectIds)->orderBy('name')->get();
+        $perPage = in_array((int) $request->get('per_page', 10), [10, 20, 50, 100], true)
+            ? (int) $request->get('per_page', 10)
+            : 10;
 
+        $sessions = $query->paginate($perPage)->withQueryString();
         $baseRoute = $this->getBaseRoute();
-        return view('admin.monitoring.index', compact('sessions', 'baseRoute', 'subjects'));
+
+        return view('admin.monitoring.index', compact(
+            'sessions',
+            'baseRoute',
+            'subjects',
+            'sort',
+            'perPage'
+        ));
     }
 }
