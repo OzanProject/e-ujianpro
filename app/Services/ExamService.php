@@ -16,6 +16,9 @@ class ExamService
    */
   public function gradeAttempt(ExamAttempt $attempt)
   {
+    $attempt->loadMissing([
+      'examSession.subject' => fn ($q) => $q->withoutGlobalScope('created_by'),
+    ]);
     $session = $attempt->examSession;
 
     // 1. Fetch Questions & Answers
@@ -41,24 +44,72 @@ class ExamService
     return $finalScore;
   }
 
+  /**
+   * Compute objective, essay, and total score breakdown without mutating DB rows.
+   *
+   * @return array{objective_score: float, essay_score: float, total_score: float, total_questions: int}
+   */
+  public function previewAttemptBreakdown(ExamAttempt $attempt): array
+  {
+    $attempt->loadMissing([
+      'examSession.subject' => fn ($q) => $q->withoutGlobalScope('created_by'),
+    ]);
+    $session = $attempt->examSession;
+    if (!$session) {
+      return [
+        'objective_score' => 0.0,
+        'essay_score' => 0.0,
+        'total_score' => (float) ($attempt->score ?? 0),
+        'total_questions' => 0,
+      ];
+    }
+
+    $questions = $this->getQuestionsForSession($session);
+    $answers = ExamAnswer::withoutGlobalScope('created_by')
+      ->where('exam_attempt_id', $attempt->id)
+      ->with(['question' => fn ($q) => $q->withoutGlobalScope('created_by')])
+      ->get();
+
+    $groups = $this->calculateGroupStats($questions, $answers, false);
+    [$objectiveScore] = $this->calculateObjectiveScore($groups, $questions->count(), $session);
+
+    $essayScore = 0.0;
+    foreach ($answers as $ans) {
+      $q = $questions[$ans->question_id] ?? $ans->question;
+      if ($q && $q->type === 'essay') {
+        $essayScore += (float) ($ans->score ?? 0);
+      }
+    }
+
+    return [
+      'objective_score' => round((float) $objectiveScore, 2),
+      'essay_score' => round((float) $essayScore, 2),
+      'total_score' => round((float) $objectiveScore + $essayScore, 2),
+      'total_questions' => $questions->count(),
+    ];
+  }
+
   private function getQuestionsForSession($session)
   {
     if ($session->exam_package_id) {
-      return $session->examPackage->questions()
-        ->withoutGlobalScope('created_by')
-        ->with(['questionGroup', 'options'])
-        ->get()
-        ->keyBy('id');
-    } else {
-      return Question::withoutGlobalScope('created_by')
-        ->where('subject_id', $session->subject_id)
-        ->with(['questionGroup', 'options'])
-        ->get()
-        ->keyBy('id');
+      $package = $session->examPackage()->withoutGlobalScope('created_by')->first();
+      if ($package) {
+        return $package->questions()
+          ->withoutGlobalScope('created_by')
+          ->with(['questionGroup', 'options'])
+          ->get()
+          ->keyBy('id');
+      }
     }
+
+    return Question::withoutGlobalScope('created_by')
+      ->where('subject_id', $session->subject_id)
+      ->with(['questionGroup', 'options'])
+      ->get()
+      ->keyBy('id');
   }
 
-  private function calculateGroupStats($questions, $answers)
+  private function calculateGroupStats($questions, $answers, bool $persistChanges = true)
   {
     $groups = [];
 
@@ -152,7 +203,7 @@ class ExamService
       }
 
       // Sync correctness if changed (e.g. answer key changed)
-      if ($ans->is_correct != $isCorrect) {
+      if ($persistChanges && $ans->is_correct != $isCorrect) {
         $ans->is_correct = $isCorrect;
         $ans->save();
       }
@@ -220,7 +271,7 @@ class ExamService
     $essayScoreSum = 0.0;
 
     foreach ($answers as $ans) {
-      $q = $questions[$ans->question_id] ?? null;
+      $q = $questions[$ans->question_id] ?? $ans->question()->withoutGlobalScope('created_by')->first();
       if (!$q) {
         continue;
       }

@@ -72,14 +72,18 @@
                         </div>
                         <div class="card-tools">
                             Total Skor:
-                            <strong id="live-total-score">{{ number_format((float) $attempt->score, 2) }}</strong>
+                            <strong id="live-total-score">{{ number_format($displayTotalScore, 2) }}</strong>
+                            <span class="badge {{ $displayTotalScore >= $kkm ? 'badge-success' : 'badge-danger' }} ml-2 px-2 py-1" id="header-kkm-status">
+                                {{ $displayTotalScore >= $kkm ? 'Tuntas (≥ KKM ' . number_format($kkm, 0) . ')' : 'Belum Tuntas (< KKM ' . number_format($kkm, 0) . ')' }}
+                            </span>
                         </div>
                     </div>
                     <div class="card-body py-3">
                         <div class="row align-items-center">
-                            <div class="col-md-6">
+                            <div class="col-md-7">
                                 <div class="text-sm text-muted">
                                     <strong>{{ $attempt->examSession?->subject?->name ?? '-' }}</strong> &bull; {{ $attempt->examSession?->title ?? '-' }}
+                                    &bull; <span class="badge badge-light border text-dark">KKM: {{ number_format($kkm, 0) }}</span>
                                 </div>
                                 <div class="mt-2 d-flex flex-wrap align-items-center" style="gap: 8px;">
                                     <span class="badge badge-info px-2 py-1" id="objective-score-display">
@@ -88,12 +92,17 @@
                                     <span class="badge badge-warning px-2 py-1" id="live-essay-score-badge">
                                         Skor Esai: <span id="live-essay-score">{{ number_format($essayScore, 2) }}</span>
                                     </span>
+                                    @if($essayCount > 0)
+                                        <span class="badge badge-light border text-dark px-2 py-1" title="Sisa poin yang dibutuhkan untuk mencapai skor 100">
+                                            Sisa ke 100: <strong>{{ number_format($remainingToMax, 2) }}</strong>
+                                        </span>
+                                    @endif
                                     <span class="badge badge-danger px-2 py-1 d-none" id="over-limit-warning">
                                         <i class="fas fa-exclamation-triangle mr-1"></i> Total melebihi 100
                                     </span>
                                 </div>
                             </div>
-                            <div class="col-md-6 text-md-right mt-3 mt-md-0">
+                            <div class="col-md-5 text-md-right mt-3 mt-md-0">
                                 <div class="btn-group btn-group-sm" role="group" aria-label="Filter Tampilan Soal">
                                     @if($essayCount > 0)
                                         <button type="button" class="btn btn-warning font-weight-bold mode-toggle-btn" data-mode="essay">
@@ -284,29 +293,31 @@
                             </div>
 
                             @if($qType === 'essay')
-                                @if($answer)
-                                    <div class="form-group mt-3 mb-0">
-                                        <label class="font-weight-bold">Nilai / Skor Esai</label>
-                                        <div class="d-flex flex-wrap align-items-center" style="gap: 8px;">
-                                            <input type="number" step="0.01" min="0" max="100" name="scores[{{ $answer->id }}]"
-                                                id="essay-input-{{ $answer->id }}"
-                                                class="form-control essay-score-input" style="max-width: 140px;"
-                                                value="{{ old('scores.' . $answer->id, $answer->score ?? 0) }}">
-                                            <div class="btn-group btn-group-sm" role="group" aria-label="Preset Nilai">
-                                                @foreach([0, 5, 10, 15, 20, 25] as $preset)
-                                                    <button type="button" class="btn btn-outline-secondary preset-score-btn"
-                                                        data-target="essay-input-{{ $answer->id }}" data-score="{{ $preset }}">
-                                                        {{ $preset }}
-                                                    </button>
-                                                @endforeach
-                                            </div>
+                                @php
+                                    $currentEssayVal = old('essay_scores.' . $question->id, $answer ? ($answer->score ?? 0) : 0);
+                                @endphp
+                                <div class="form-group mt-3 mb-0">
+                                    <label class="font-weight-bold" for="essay-input-{{ $question->id }}">
+                                        Nilai / Skor Esai
+                                        @if(!$answer)
+                                            <span class="text-xs font-weight-normal text-muted ml-1">(Siswa tidak mengisi jawaban — tetap bisa dinilai jika perlu)</span>
+                                        @endif
+                                    </label>
+                                    <div class="d-flex flex-wrap align-items-center" style="gap: 8px;">
+                                        <input type="number" step="any" min="0" max="100" name="essay_scores[{{ $question->id }}]"
+                                            id="essay-input-{{ $question->id }}"
+                                            class="form-control essay-score-input" style="max-width: 140px;"
+                                            value="{{ $currentEssayVal }}">
+                                        <div class="btn-group btn-group-sm" role="group" aria-label="Preset Nilai">
+                                            @foreach([0, 5, 10, 15, 20, 25] as $preset)
+                                                <button type="button" class="btn btn-outline-secondary preset-score-btn"
+                                                    data-target="essay-input-{{ $question->id }}" data-score="{{ $preset }}">
+                                                    {{ $preset }}
+                                                </button>
+                                            @endforeach
                                         </div>
                                     </div>
-                                @else
-                                    <div class="mt-3 text-xs text-muted">
-                                        <i class="fas fa-info-circle mr-1"></i> Siswa tidak mengisi jawaban pada soal ini (Skor: 0.00).
-                                    </div>
-                                @endif
+                                </div>
                             @else
                                 @php
                                     $isCorrectObj = $answer ? (bool) $answer->is_correct : false;
@@ -331,7 +342,10 @@
                         <div class="text-sm">
                             <strong>Total Akhir:</strong>
                             <span class="badge badge-primary px-2 py-1 ml-1" style="font-size: 14px;" id="sticky-total-score">
-                                {{ number_format((float) $attempt->score, 2) }}
+                                {{ number_format($displayTotalScore, 2) }}
+                            </span>
+                            <span class="badge {{ $displayTotalScore >= $kkm ? 'badge-success' : 'badge-danger' }} ml-1 px-2 py-1" id="sticky-kkm-status">
+                                {{ $displayTotalScore >= $kkm ? 'Tuntas (KKM ' . number_format($kkm, 0) . ')' : 'Belum Tuntas (KKM ' . number_format($kkm, 0) . ')' }}
                             </span>
                         </div>
                         <div class="d-flex flex-wrap" style="gap: 8px;">
@@ -358,10 +372,13 @@
 <script>
     document.addEventListener('DOMContentLoaded', function () {
         const objectiveScore = {{ (float) $objectiveScore }};
+        const kkm = {{ (float) $kkm }};
         const essayInputs = document.querySelectorAll('.essay-score-input');
         const essayBadge = document.getElementById('live-essay-score');
         const totalBadge = document.getElementById('live-total-score');
         const stickyTotalBadge = document.getElementById('sticky-total-score');
+        const headerKkmStatus = document.getElementById('header-kkm-status');
+        const stickyKkmStatus = document.getElementById('sticky-kkm-status');
         const overLimitWarning = document.getElementById('over-limit-warning');
         const modeButtons = document.querySelectorAll('.mode-toggle-btn');
         const questionCards = document.querySelectorAll('.question-card');
@@ -397,9 +414,22 @@
             });
 
             const total = objectiveScore + essayTotal;
+            const isPassed = total >= kkm;
             if (essayBadge) essayBadge.textContent = essayTotal.toFixed(2);
             if (totalBadge) totalBadge.textContent = total.toFixed(2);
             if (stickyTotalBadge) stickyTotalBadge.textContent = total.toFixed(2);
+            if (headerKkmStatus) {
+                headerKkmStatus.className = 'badge ml-2 px-2 py-1 ' + (isPassed ? 'badge-success' : 'badge-danger');
+                headerKkmStatus.textContent = isPassed
+                    ? `Tuntas (≥ KKM ${kkm})`
+                    : `Belum Tuntas (< KKM ${kkm})`;
+            }
+            if (stickyKkmStatus) {
+                stickyKkmStatus.className = 'badge ml-1 px-2 py-1 ' + (isPassed ? 'badge-success' : 'badge-danger');
+                stickyKkmStatus.textContent = isPassed
+                    ? `Tuntas (KKM ${kkm})`
+                    : `Belum Tuntas (KKM ${kkm})`;
+            }
             if (overLimitWarning) {
                 overLimitWarning.classList.toggle('d-none', total <= 100.001);
             }

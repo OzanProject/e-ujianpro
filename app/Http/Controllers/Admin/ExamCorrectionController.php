@@ -62,12 +62,15 @@ class ExamCorrectionController extends Controller
 
     protected function getSessionQuestionsOrdered(ExamSession $session)
     {
-        if ($session->exam_package_id && $session->examPackage) {
-            return $session->examPackage->questions()
-                ->withoutGlobalScope('created_by')
-                ->with(['options', 'readingText'])
-                ->orderBy('questions.id', 'asc')
-                ->get();
+        if ($session->exam_package_id) {
+            $package = $session->examPackage()->withoutGlobalScope('created_by')->first();
+            if ($package) {
+                return $package->questions()
+                    ->withoutGlobalScope('created_by')
+                    ->with(['options', 'readingText'])
+                    ->orderBy('questions.id', 'asc')
+                    ->get();
+            }
         }
 
         return Question::withoutGlobalScope('created_by')
@@ -165,9 +168,13 @@ class ExamCorrectionController extends Controller
         $status = $request->input('status');
         $essayFilter = $request->input('essay_filter');
 
-        $hasEssayInSession = $session->exam_package_id && $session->examPackage
-            ? $session->examPackage->questions()->withoutGlobalScope('created_by')->where('type', 'essay')->exists()
+        $package = $session->exam_package_id
+            ? $session->examPackage()->withoutGlobalScope('created_by')->first()
+            : null;
+        $hasEssayInSession = $package
+            ? $package->questions()->withoutGlobalScope('created_by')->where('type', 'essay')->exists()
             : Question::withoutGlobalScope('created_by')->where('subject_id', $session->subject_id)->where('type', 'essay')->exists();
+        $kkm = (float) ($session->subject?->kkm ?? 75);
 
         $query = ExamAttempt::withoutGlobalScope('created_by')
             ->where('exam_session_id', $sessionId)
@@ -248,7 +255,8 @@ class ExamCorrectionController extends Controller
             'search',
             'status',
             'essayFilter',
-            'hasEssayInSession'
+            'hasEssayInSession',
+            'kkm'
         ));
     }
 
@@ -303,11 +311,12 @@ class ExamCorrectionController extends Controller
         $essayCount = $orderedItems->filter(fn ($item) => ($item['question']->type ?? '') === 'essay')->count();
         $objectiveCount = $orderedItems->count() - $essayCount;
 
-        $essayScore = (float) $attempt->answers
-            ->filter(fn ($ans) => $ans->question && $ans->question->type === 'essay')
-            ->sum('score');
-
-        $objectiveScore = max(0.0, (float) ($attempt->score ?? 0) - $essayScore);
+        $breakdown = (new ExamService())->previewAttemptBreakdown($attempt);
+        $objectiveScore = $breakdown['objective_score'];
+        $essayScore = $breakdown['essay_score'];
+        $displayTotalScore = $breakdown['total_score'];
+        $kkm = (float) ($session?->subject?->kkm ?? 75);
+        $remainingToMax = max(0.0, round(100 - $objectiveScore, 2));
 
         $sessionAttemptIds = ExamAttempt::withoutGlobalScope('created_by')
             ->where('exam_session_id', $attempt->exam_session_id)
@@ -331,6 +340,9 @@ class ExamCorrectionController extends Controller
             'objectiveCount',
             'objectiveScore',
             'essayScore',
+            'displayTotalScore',
+            'kkm',
+            'remainingToMax',
             'prevAttemptId',
             'nextAttemptId',
             'currentPosition',
@@ -353,6 +365,8 @@ class ExamCorrectionController extends Controller
         $request->validate([
             'scores' => 'nullable|array',
             'scores.*' => 'nullable|numeric|min:0|max:100',
+            'essay_scores' => 'nullable|array',
+            'essay_scores.*' => 'nullable|numeric|min:0|max:100',
             'next_action' => 'nullable|in:list,next',
             'next_attempt_id' => 'nullable|integer',
         ]);
@@ -370,6 +384,49 @@ class ExamCorrectionController extends Controller
                         $answer->score = $numericScore;
                         $answer->is_correct = $numericScore > 0;
                         $answer->save();
+                    }
+                }
+            }
+
+            if ($request->filled('essay_scores')) {
+                $allowedQuestionIds = $attempt->examSession
+                    ? $this->getSessionQuestionsOrdered($attempt->examSession)->pluck('id')->flip()
+                    : collect();
+
+                foreach ($request->essay_scores as $questionId => $score) {
+                    $qId = (int) $questionId;
+                    $question = Question::withoutGlobalScope('created_by')->find($qId);
+                    if (!$question || $question->type !== 'essay') {
+                        continue;
+                    }
+
+                    $existingAnswer = $attempt->answers()
+                        ->withoutGlobalScope('created_by')
+                        ->where('question_id', $qId)
+                        ->first();
+
+                    if (!$existingAnswer && !$allowedQuestionIds->has($qId)) {
+                        continue;
+                    }
+
+                    $numericScore = (float) ($score ?? 0);
+                    if (!$existingAnswer && $numericScore <= 0) {
+                        continue;
+                    }
+
+                    if ($existingAnswer) {
+                        $existingAnswer->score = $numericScore;
+                        $existingAnswer->is_correct = $numericScore > 0;
+                        $existingAnswer->save();
+                    } else {
+                        \App\Models\ExamAnswer::create([
+                            'exam_attempt_id' => $attempt->id,
+                            'question_id' => $qId,
+                            'answer_text' => null,
+                            'score' => $numericScore,
+                            'is_correct' => $numericScore > 0,
+                            'created_by' => $attempt->created_by ?? $attempt->examSession?->created_by,
+                        ]);
                     }
                 }
             }

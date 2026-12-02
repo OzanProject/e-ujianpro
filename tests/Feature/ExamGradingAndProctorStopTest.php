@@ -509,7 +509,8 @@ class ExamGradingAndProctorStopTest extends TestCase
             ->assertSee('75.00')
             ->assertSee('Pernyataan 1')
             ->assertSee('Fokus Esai Saja (1)')
-            ->assertSee("scores[{$essayAns->id}]");
+            ->assertSee('KKM: 75')
+            ->assertSee("essay_scores[{$essayAns->question_id}]");
     }
 
     public function test_correction_index_and_show_enforce_ownership_and_support_filters(): void
@@ -602,10 +603,10 @@ class ExamGradingAndProctorStopTest extends TestCase
             ->assertSee('Fokus Esai Saja (1)')
             ->assertSee('Lanjut Peserta Berikutnya');
 
-        // Submitting with next_action=next saves Budi's essay score and jumps straight to Siti's edit page
+        // Submitting with essay_scores + next_action=next saves Budi's essay score and jumps straight to Siti's edit page
         $this->actingAs($this->admin, 'web')
             ->put(route('admin.correction.update', $attempt1->id), [
-                'scores' => [$essayAns1->id => 25],
+                'essay_scores' => [$essayAns1->question_id => 25],
                 'next_action' => 'next',
                 'next_attempt_id' => $attempt2->id,
             ])
@@ -613,16 +614,43 @@ class ExamGradingAndProctorStopTest extends TestCase
 
         $this->assertEquals(75.0, (float) $attempt1->fresh()->score);
 
+        // Also verify grading an unanswered essay question (no prior ExamAnswer row) creates and grades it cleanly
+        $essayAns2 = ExamAnswer::where('exam_attempt_id', $attempt2->id)->where('question_id', $essayAns1->question_id)->first();
+        $essayAns2->delete();
+
+        $this->actingAs($this->admin, 'web')
+            ->get(route('admin.correction.edit', $attempt2->id))
+            ->assertOk()
+            ->assertSee("essay_scores[{$essayAns1->question_id}]")
+            ->assertSee('Belum Tuntas');
+
+        $this->actingAs($this->admin, 'web')
+            ->put(route('admin.correction.update', $attempt2->id), [
+                'essay_scores' => [$essayAns1->question_id => 30],
+            ])
+            ->assertRedirect(route('admin.correction.show', $session->id));
+
+        $this->assertEquals(30.0, (float) $attempt2->fresh()->score);
+
+        // Reset attempt2 essay back to 0 so graded/needs_grading filter assertions stay deterministic
+        $this->actingAs($this->admin, 'web')
+            ->put(route('admin.correction.update', $attempt2->id), [
+                'essay_scores' => [$essayAns1->question_id => 0],
+            ]);
+        session()->forget('success');
+
         // essay_filter=graded now shows only Budi, while needs_grading shows only Siti
         $this->actingAs($this->admin, 'web')
             ->get(route('admin.correction.show', ['session' => $session->id, 'essay_filter' => 'graded']))
             ->assertOk()
+            ->assertViewHas('attempts', fn ($a) => $a->pluck('id')->all() === [$attempt1->id])
             ->assertSee('Budi Siswa')
             ->assertDontSee('Siti Siswa');
 
         $this->actingAs($this->admin, 'web')
             ->get(route('admin.correction.show', ['session' => $session->id, 'essay_filter' => 'needs_grading']))
             ->assertOk()
+            ->assertViewHas('attempts', fn ($a) => $a->pluck('id')->all() === [$attempt2->id])
             ->assertSee('Siti Siswa')
             ->assertDontSee('Budi Siswa');
     }

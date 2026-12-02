@@ -33,6 +33,7 @@
                     <h6 class="font-weight-bold text-dark mb-0">Daftar Hasil Peserta</h6>
                     <small class="text-muted">
                         {{ $session->subject?->name ?? '-' }} &bull; {{ $session->examPackage?->name ?? 'Semua Paket' }}
+                        &bull; <span class="badge badge-info px-2">KKM: {{ number_format($kkm, 0) }}</span>
                         @if($hasEssayInSession)
                             &bull; <span class="text-warning font-weight-bold">Mengandung Soal Esai</span>
                         @endif
@@ -137,7 +138,11 @@
                                         @endif
                                     </td>
                                     <td class="align-middle">
+                                        @php $isPassed = (float) $attempt->score >= $kkm; @endphp
                                         <span class="badge badge-primary px-2 py-1" style="font-size: 13px">{{ number_format((float) $attempt->score, 2) }}</span>
+                                        <span class="badge {{ $isPassed ? 'badge-success' : 'badge-danger' }} ml-1">
+                                            {{ $isPassed ? 'Tuntas' : 'Belum Tuntas' }}
+                                        </span>
                                         <div class="text-xs text-muted mt-1">
                                             PG: <strong>{{ number_format($rowObjectiveScore, 2) }}</strong> &bull;
                                             Esai: <strong>{{ number_format($rowEssayScore, 2) }}</strong>
