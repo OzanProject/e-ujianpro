@@ -881,6 +881,7 @@ class ExamGradingAndProctorStopTest extends TestCase
             ->get(route('student.exam.show', $session->id))
             ->assertOk();
         $examPage->assertDontSee('class="nav-item-btn answered" id="nav-1"', false);
+        $examPage->assertSee('class="question-card notranslate" translate="no"', false);
         $examPage->assertSee('Soal Belum Selesai!');
         $examPage->assertSee('Jawaban belum dapat dikirim sebelum semua soal diisi.');
         // Right dropdown still shows distractor choice for student

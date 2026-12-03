@@ -290,6 +290,132 @@ class ZipQuestionImportTest extends TestCase
         }
     }
 
+    public function test_english_and_sundanese_docx_import_preserve_sentences_and_regional_headers(): void
+    {
+        // 1. English Exam (.docx) with sentences starting with A..E and numbers, True/False grid, and PART II ESSAY
+        $enWord = new \PhpOffice\PhpWord\PhpWord();
+        $enSection = $enWord->addSection();
+        $enSection->addText('PART I: MULTIPLE CHOICE');
+        $enSection->addText('Read the passage carefully!');
+        $enSection->addText('A boy walked to school with his friends.');
+        $enSection->addText('20 students joined the English club yesterday.');
+        $enSection->addText('1. Who walked to school?');
+        $enSection->addText('A. A boy');
+        $enSection->addText('B. A teacher');
+        $enSection->addText('Answer: A');
+
+        $enSection->addText('2. Decide whether the statements are True or False:');
+        $enGrid = $enSection->addTable();
+        $enGrid->addRow();
+        $enGrid->addCell(5000)->addText('Statement');
+        $enGrid->addCell(1500)->addText('True');
+        $enGrid->addCell(1500)->addText('False');
+        $enGrid->addRow();
+        $enGrid->addCell(5000)->addText('20 students joined the club.');
+        $enGrid->addCell(1500)->addText('v');
+        $enGrid->addCell(1500)->addText('');
+        $enGrid->addRow();
+        $enGrid->addCell(5000)->addText('A boy stayed home.');
+        $enGrid->addCell(1500)->addText('');
+        $enGrid->addCell(1500)->addText('v');
+
+        $enSection->addText('PART II: ESSAY');
+        $enSection->addText('3. Summarize the story in two sentences!');
+
+        $enDocx = tempnam(sys_get_temp_dir(), 'test_en_') . '.docx';
+        \PhpOffice\PhpWord\IOFactory::createWriter($enWord, 'Word2007')->save($enDocx);
+
+        // 2. Sundanese Exam (.docx) with diacritics, BAGÉAN headers, Leres/Salah grid, and ESEY
+        $suWord = new \PhpOffice\PhpWord\PhpWord();
+        $suSection = $suWord->addSection();
+        $suSection->addText('BAGÉAN I: PILIHAN GANDA');
+        $suSection->addText('Pék baca wacana di handap!');
+        $suSection->addText('Dina hiji dinten, Bapa guru angkat ka sakola.');
+        $suSection->addText('12 murid ngiring kagiatan diajar.');
+        $suSection->addText('1. Saha anu angkat ka sakola?');
+        $suSection->addText('A. Bapa guru');
+        $suSection->addText('B. Patani');
+        $suSection->addText('Konci: A');
+
+        $suSection->addText('BAGÉAN II: LERES ATAWA SALAH');
+        $suSection->addText('2. Tangtukeun kalimah ieu leres atawa salah:');
+        $suGrid = $suSection->addTable();
+        $suGrid->addRow();
+        $suGrid->addCell(5000)->addText('Kalimah');
+        $suGrid->addCell(1500)->addText('Leres');
+        $suGrid->addCell(1500)->addText('Salah');
+        $suGrid->addRow();
+        $suGrid->addCell(5000)->addText('Dina wacana aya 12 murid.');
+        $suGrid->addCell(1500)->addText('L');
+        $suGrid->addCell(1500)->addText('');
+        $suGrid->addRow();
+        $suGrid->addCell(5000)->addText('Bapa guru indit ka pasar.');
+        $suGrid->addCell(1500)->addText('');
+        $suGrid->addCell(1500)->addText('S');
+
+        $suSection->addText('BAGÉAN III: ESEY');
+        $suSection->addText('3. Jelaskeun amanat tina carita éta!');
+
+        $suDocx = tempnam(sys_get_temp_dir(), 'test_su_') . '.docx';
+        \PhpOffice\PhpWord\IOFactory::createWriter($suWord, 'Word2007')->save($suDocx);
+
+        $tempZip = tempnam(sys_get_temp_dir(), 'test_lang_zip_') . '.zip';
+        $zip = new \ZipArchive();
+        $zip->open($tempZip, \ZipArchive::CREATE | \ZipArchive::OVERWRITE);
+        $zip->addFile($enDocx, '01_english.docx');
+        $zip->addFile($suDocx, '02_sunda.docx');
+        $zip->close();
+
+        try {
+            $uploaded = new UploadedFile($tempZip, 'bahasa_zip.zip', 'application/zip', null, true);
+
+            $response = $this->actingAs($this->admin, 'web')
+                ->post(route('admin.question.import'), [
+                    'subject_id' => $this->subject->id,
+                    'file' => $uploaded,
+                ]);
+
+            $response->assertRedirect(route('admin.question.index', ['subject_id' => $this->subject->id]));
+            $response->assertSessionHas('success');
+            $this->assertEmpty(session('error_list', []), 'Unexpected import errors: ' . json_encode(session('error_list')));
+
+            $questions = Question::with(['options', 'readingText'])->orderBy('id')->get();
+            $this->assertCount(6, $questions);
+
+            // English assertions: A boy / 20 students stayed in readingText, NOT fake options/Q20
+            $this->assertEquals('multiple_choice', $questions[0]->type);
+            $this->assertNotNull($questions[0]->readingText);
+            $this->assertStringContainsString('A boy walked to school', $questions[0]->readingText->content);
+            $this->assertStringContainsString('20 students joined', $questions[0]->readingText->content);
+            $this->assertCount(2, $questions[0]->options);
+            $this->assertTrue((bool) $questions[0]->options[0]->is_correct);
+
+            $this->assertEquals('boolean_grid', $questions[1]->type);
+            $this->assertTrue((bool) $questions[1]->options[0]->is_correct);
+            $this->assertFalse((bool) $questions[1]->options[1]->is_correct);
+
+            $this->assertEquals('essay', $questions[2]->type);
+
+            // Sundanese assertions: Dina hiji dinten / Bapa guru / 12 murid preserved intact
+            $this->assertEquals('multiple_choice', $questions[3]->type);
+            $this->assertNotNull($questions[3]->readingText);
+            $this->assertStringContainsString('Dina hiji dinten, Bapa guru', $questions[3]->readingText->content);
+            $this->assertStringContainsString('12 murid ngiring', $questions[3]->readingText->content);
+            $this->assertCount(2, $questions[3]->options);
+
+            $this->assertEquals('boolean_grid', $questions[4]->type);
+            $this->assertTrue((bool) $questions[4]->options[0]->is_correct);
+            $this->assertFalse((bool) $questions[4]->options[1]->is_correct);
+
+            $this->assertEquals('essay', $questions[5]->type);
+            $this->assertStringContainsString('éta', $questions[5]->content);
+        } finally {
+            @unlink($enDocx);
+            @unlink($suDocx);
+            @unlink($tempZip);
+        }
+    }
+
     public function test_question_index_page_displays_zip_import_button_and_modal(): void
     {
         $response = $this->actingAs($this->admin, 'web')

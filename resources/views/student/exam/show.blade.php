@@ -199,7 +199,8 @@
             color: var(--exam-slate);
             line-height: 1.7;
             background: #FFFFFF;
-            overflow-wrap: anywhere;
+            overflow-wrap: break-word;
+            word-break: normal;
         }
 
         .question-text {
@@ -208,7 +209,8 @@
             color: var(--exam-dark);
             margin-bottom: 1.5rem;
             font-weight: 500;
-            overflow-wrap: anywhere;
+            overflow-wrap: break-word;
+            word-break: normal;
         }
 
         .question-text p:last-child,
@@ -295,7 +297,8 @@
             font-weight: 500;
             line-height: 1.6;
             width: 100%;
-            overflow-wrap: anywhere;
+            overflow-wrap: break-word;
+            word-break: normal;
         }
 
         .matching-hint-box {
@@ -638,7 +641,7 @@
 
         <div class="row">
             <div class="col-lg-8 col-xl-9">
-                <div class="question-card">
+                <div class="question-card notranslate" translate="no">
                     <div class="question-header">
                         <div class="question-header-left">
                             <div class="question-number">

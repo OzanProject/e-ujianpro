@@ -80,7 +80,7 @@ class WordQuestionImporter
 
                 $html = $this->extractHtmlFromElement($element);
                 $plain = $this->cleanText($html);
-                if (preg_match('/^(?:LAMPIRAN\s+UNTUK\s+GURU|KUNCI\s+JAWABAN|PEDOMAN\s+PENILAIAN|[A-Z]\.\s*KISI-?KISI|[A-Z]\.\s*KUNCI\s+JAWABAN)/iu', $plain)) {
+                if (preg_match('/^(?:LAMPIRAN\s+UNTUK\s+GURU|(?:TABEL\s+)?(?:KUNCI|KONCI)\s+JAWABAN|ANSWER\s+KEY|KEY\s+ANSWER|PEDOMAN\s+(?:PENILAIAN|PANGAJEN|PENSKORAN)|SCORING\s+RUBRIC|[A-Z]\.\s*KISI-?KISI|[A-Z]\.\s*(?:KUNCI|KONCI)\s+JAWABAN)/iu', $plain)) {
                     $reachedAppendix = true;
                     continue;
                 }
@@ -105,7 +105,7 @@ class WordQuestionImporter
                 continue;
             }
 
-            if (!$hasImage && preg_match('/^(?:PETUNJUK\s+UMUM|ATURAN\s+PENULISAN)/iu', $cleanLine)) {
+            if (!$hasImage && preg_match('/^(?:PETUNJUK\s+UMUM|ATURAN\s+PENULISAN|GENERAL\s+INSTRUCTIONS?|PITUDUH\s+UMUM)/iu', $cleanLine)) {
                 $inGeneralInstructions = true;
                 continue;
             }
@@ -117,7 +117,7 @@ class WordQuestionImporter
             }
 
             if ($inGeneralInstructions) {
-                if (preg_match('/^(?:BAGIAN\s|SOAL\s|PILIHAN\s+GANDA|ESSAY|ESAI|URAIAN|MENJODOHKAN|BENAR\s*(?:\/|ATAU)\s*SALAH)/iu', $cleanLine)) {
+                if (preg_match('/^(?:BAGIAN\s|BAG[EÉ]AN\s|PART\s|SECTION\s|SOAL\s|PILIHAN\s+GANDA|MULTIPLE\s+CHOICE|ESSAY|ESAI|ESEY|URAIAN|MENJODOHKAN|NGAJODOHKEUN|NGAGAND[EÉ]NGKEUN|MATCHING|BENAR\s*(?:\/|ATAU)\s*SALAH|LERES\s*(?:\/|ATAWA)\s*SALAH|TRUE\s*(?:\/|OR)\s*FALSE)/iu', $cleanLine)) {
                     $inGeneralInstructions = false;
                 } else {
                     continue;
@@ -130,7 +130,7 @@ class WordQuestionImporter
                 $answerText = trim($tableMatches[2]);
                 
                 // Cegah match pada header tabel "| No | Kunci |"
-                if ($number > 0 && strtoupper($answerText) !== 'KUNCI') {
+                if ($number > 0 && !in_array(strtoupper($answerText), ['KUNCI', 'KONCI', 'KEY', 'ANSWER'], true)) {
                     $this->answerMap[$number] = [
                         'answer' => $this->normalizeAnswer($answerText),
                         'difficulty' => 'easy', // default
@@ -143,7 +143,7 @@ class WordQuestionImporter
                 continue;
             }
 
-            if (preg_match('/^(?:TABEL\s+)?KUNCI\s+JAWABAN/iu', $cleanLine)) {
+            if (preg_match('/^(?:(?:TABEL\s+)?(?:KUNCI|KONCI)\s+JAWABAN|ANSWER\s+KEY|KEY\s+ANSWER)/iu', $cleanLine)) {
                 break;
             }
 
@@ -151,12 +151,12 @@ class WordQuestionImporter
              * Deteksi nomor soal.
              * Support:
              * 1. Soal
-             * 1.Soal
-             *
-             * Jangan batasi dengan !$hasImage, karena nomor 12 Bahasa Inggris
-             * bisa terbaca satu area dengan gambar/infografis.
+             * 1) Soal
+             * (1) Soal
+             * Wajib memakai titik/kurung agar angka di awal kalimat Bahasa Inggris/Sunda
+             * (misal "20 students...", "12 dinten...") tidak terbaca sebagai nomor soal.
              */
-            if (preg_match('/^(?:\(\s*(\d{1,3})\s*\)|(\d{1,3})[\.\)]?)\s*(.*)/u', $cleanLine, $questionMatches)) {
+            if (preg_match('/^(?:\(\s*(\d{1,3})\s*\)|(\d{1,3})[\.\)])\s*(.*)/u', $cleanLine, $questionMatches)) {
                 $number = (int) ($questionMatches[1] ?: $questionMatches[2]);
 
                 /*
@@ -189,7 +189,7 @@ class WordQuestionImporter
                     $questions[] = $currentQuestion;
                 }
 
-                $content = preg_replace('/^(\s*<[^>]*>\s*)*(?:\(\d{1,3}\)|\d{1,3}[\.\)]?)\s*/iu', '', $line);
+                $content = preg_replace('/^(\s*<[^>]*>\s*)*(?:\(\s*\d{1,3}\s*\)|\d{1,3}[\.\)])\s*/iu', '', $line);
                 $splitData = $this->splitQuestionAndInlineOptions($content);
 
                 $answerData = $this->answerMap[$number] ?? [];
@@ -215,13 +215,11 @@ class WordQuestionImporter
 
             /*
              * Deteksi opsi:
-             * A. Jawaban
-             * A) Jawaban
-             * [ ] A. Jawaban
-             * A. OneB. TwoC. ThreeD. Four
-             * Spasi setelah huruf diizinkan: A . Jawaban
+             * A. Jawaban, A) Jawaban, (A) Jawaban, [ ] A. Jawaban, A: Jawaban
+             * Delimiter (., ), :) wajib ada agar kalimat Bahasa Inggris / Sunda yang
+             * diawali huruf A-E (misal "A boy...", "Dina hiji...", "Bapa...") tidak terbaca opsi.
              */
-            if ($currentQuestion && ($currentQuestion['type'] ?? '') !== 'essay' && preg_match('/^(?:[\x{2610}\x{2611}\x{25A1}\x{25A0}]\s*|\[\s*[xXvV✓✔]?\s*\]\s*)?(?:\(\s*([A-Ea-e])\s*\)|([A-Ea-e])\s*[\.\):]?)\s*(.*)/iu', $cleanLine, $optionMatches)) {
+            if ($currentQuestion && ($currentQuestion['type'] ?? '') !== 'essay' && preg_match('/^(?:[\x{2610}\x{2611}\x{25A1}\x{25A0}]\s*|\[\s*[xXvV✓✔]?\s*\]\s*)?(?:\(\s*([A-Ea-e])\s*\)|([A-Ea-e])\s*[\.\):])\s*(.*)/iu', $cleanLine, $optionMatches)) {
                 $inlineOptions = $this->extractInlineOptions($line);
 
                 if (count($inlineOptions) >= 2) {
@@ -234,7 +232,7 @@ class WordQuestionImporter
 
                 $letter = strtoupper($optionMatches[1] ?: $optionMatches[2]);
                 $optionIndex = $this->letterToIndex($letter);
-                $optionContent = preg_replace('/^(\s*<[^>]*>\s*)*(?:[\x{2610}\x{2611}\x{25A1}\x{25A0}]\s*|\[\s*[xXvV✓✔]?\s*\]\s*)?(?:\([A-Ea-e]\)|[A-Ea-e]\s*[\.\):]?)\s*/iu', '', $line);
+                $optionContent = preg_replace('/^(\s*<[^>]*>\s*)*(?:[\x{2610}\x{2611}\x{25A1}\x{25A0}]\s*|\[\s*[xXvV✓✔]?\s*\]\s*)?(?:\(\s*[A-Ea-e]\s*\)|[A-Ea-e]\s*[\.\):])\s*/iu', '', $line);
 
                 $currentQuestion['options'][$optionIndex] = [
                     'content' => $optionContent,
@@ -270,14 +268,14 @@ class WordQuestionImporter
                 continue;
             }
 
-            if ($currentQuestion && !$hasImage && preg_match('/^(?:Kunci|Jawaban|Answer|Key):\s*(.*)/iu', $cleanLine, $answerMatches)) {
+            if ($currentQuestion && !$hasImage && preg_match('/^(?:Kunci|Konci|Jawaban|Answer|Key):\s*(.*)/iu', $cleanLine, $answerMatches)) {
                 $answer = $this->normalizeAnswer($answerMatches[1]);
                 $currentQuestion['answer'] = $answer;
                 $currentQuestion['type'] = $this->detectQuestionType($answer);
                 continue;
             }
 
-            if ($currentQuestion && !$hasImage && preg_match('/^(?:Tipe|Jenis|Type|Bentuk(?:\s+Soal)?):\s*(.*)/iu', $cleanLine, $typeMatches)) {
+            if ($currentQuestion && !$hasImage && preg_match('/^(?:Tipe|Jenis|Type|Wangun|Bentuk(?:\s+Soal)?):\s*(.*)/iu', $cleanLine, $typeMatches)) {
                 if ($this->isEssayKeyword($typeMatches[1])) {
                     $currentQuestion['answer'] = 'ESSAY';
                     $currentQuestion['type'] = 'essay';
@@ -594,7 +592,7 @@ class WordQuestionImporter
             /*
              * Ambil opsi A-E yang mungkin muncul sebelum/sesudah gambar.
              */
-            if (preg_match('/^(?:\[\s*\]\s*)?(?:\(\s*([A-Ea-e])\s*\)|([A-Ea-e])\s*[\.\):]?)\s*(.*)/iu', $cleanLine, $optionMatches)) {
+            if (preg_match('/^(?:\[\s*\]\s*)?(?:\(\s*([A-Ea-e])\s*\)|([A-Ea-e])\s*[\.\):])\s*(.*)/iu', $cleanLine, $optionMatches)) {
                 $inlineOptions = $this->extractInlineOptions($line);
 
                 if (count($inlineOptions) >= 2) {
@@ -604,7 +602,7 @@ class WordQuestionImporter
                 } else {
                     $letter = strtoupper($optionMatches[1] ?: $optionMatches[2]);
                     $optionIndex = $this->letterToIndex($letter);
-                    $optionContent = preg_replace('/^(\s*<[^>]*>\s*)*(?:\[\s*\]\s*)?(?:\([A-Ea-e]\)|[A-Ea-e]\s*[\.\):]?)\s*/iu', '', $line);
+                    $optionContent = preg_replace('/^(\s*<[^>]*>\s*)*(?:\[\s*\]\s*)?(?:\(\s*[A-Ea-e]\s*\)|[A-Ea-e]\s*[\.\):])\s*/iu', '', $line);
 
                     $options[$optionIndex] = [
                         'content' => $optionContent,
@@ -667,7 +665,14 @@ class WordQuestionImporter
         }
 
         if ($cleanLine !== '') {
-            $keywords = ['STIMULUS', 'PERHATIKAN ', 'BACALAH ', 'AMATI ', 'CERMATI ', 'SIMAKLAH ', '---', '==='];
+            $keywords = [
+                'STIMULUS', 'PERHATIKAN ', 'BACALAH ', 'AMATI ', 'CERMATI ', 'SIMAKLAH ',
+                // Bahasa Inggris
+                'READ ', 'LOOK AT ', 'OBSERVE ', 'LISTEN ', 'PASSAGE ', 'DIALOGUE', 'DIALOG ', 'NOTICE ', 'ANNOUNCEMENT', 'TEXT FOR ', 'QUESTIONS ',
+                // Bahasa Sunda
+                'BACA ', 'PÉK ', 'PEK ', 'TENGETAN ', 'REGEPKEUN ', 'WACANA ', 'PAGUNEMAN ', 'TEKS PIKEUN ',
+                '---', '===',
+            ];
             foreach ($keywords as $keyword) {
                 if (str_starts_with($upper, $keyword)) {
                     return true;
@@ -687,7 +692,7 @@ class WordQuestionImporter
             return false;
         }
 
-        foreach (['KUNCI:', 'JAWABAN:', 'ANSWER:', 'KEY:', 'TIPE:', 'JENIS:', 'TYPE:', 'BENTUK:', 'BENTUK SOAL:', 'TINGKAT:', 'KESULITAN:', 'LEVEL:', 'DIFFICULTY:'] as $prefix) {
+        foreach (['KUNCI:', 'KONCI:', 'JAWABAN:', 'ANSWER:', 'KEY:', 'TIPE:', 'JENIS:', 'TYPE:', 'WANGUN:', 'BENTUK:', 'BENTUK SOAL:', 'TINGKAT:', 'KESULITAN:', 'LEVEL:', 'DIFFICULTY:'] as $prefix) {
             if (str_starts_with($upper, $prefix)) {
                 return false;
             }
@@ -953,23 +958,20 @@ class WordQuestionImporter
 
     private function shouldSkipLine(string $line): bool
     {
-        return preg_match('/^BAGIAN\s/iu', $line)
+        return preg_match('/^(?:BAGIAN|BAG[EÉ]AN|PART|SECTION)\s/iu', $line)
             || preg_match('/^ASESMEN\s+SUMATIF/iu', $line)
-            || preg_match('/^MATA\s+PELAJARAN\b/iu', $line)
+            || preg_match('/^(?:MATA\s+PELAJARAN|PANGAJARAN|SUBJECT)\b/iu', $line)
             || preg_match('/Tahun\s+Pelajaran\s*\d{4}/iu', $line)
-            || preg_match('/^Petunjuk\s*:/iu', $line)
-            || preg_match('/^[\x{2013}\x{2014}-]?\s*Selamat\s+mengerjakan/iu', $line)
-            || preg_match('/^Sekolah\s*:/iu', $line)
-            || preg_match('/^Guru\s+Mapel\s*:/iu', $line)
-            || preg_match('/^Kelas\s*:/iu', $line)
-            || preg_match('/^Semester\s*:/iu', $line)
+            || preg_match('/^(?:Petunjuk|Pituduh|Instructions?)\s*:/iu', $line)
+            || preg_match('/^[\x{2013}\x{2014}-]?\s*(?:Selamat\s+mengerjakan|Wilujeng\s+midamel)/iu', $line)
+            || preg_match('/^(?:Sekolah|Sakola|School)\s*:/iu', $line)
+            || preg_match('/^(?:Guru\s+Mapel|Guru|Teacher)\s*:/iu', $line)
+            || preg_match('/^(?:Nama|Nami|Wasta|Name|Kelas|Class|Semester|Waktu|Time|Hari|Dinten|Tanggal|Date)\s*:/iu', $line)
             || preg_match('/^Berdoalah\s+sebelum/iu', $line)
-            || preg_match('/^Read\s+the\s+text\s+carefully/iu', $line)
-            || preg_match('/^Read\s+the\s+text\s+below/iu', $line)
-            || preg_match('/^Read\s+following\s+the\s+text\s+below/iu', $line)
-            || preg_match('/^Look\s+at\s+picture\s+and\s+answer/iu', $line)
+            || preg_match('/^Read\s+(?:the\s+|following\s+)*(?:text|passage|dialog(?:ue)?)\s+(?:carefully|below)/iu', $line)
+            || preg_match('/^Look\s+at\s+(?:the\s+)?picture\s+and\s+answer/iu', $line)
             || preg_match('/^Question\s+number\s+\d+/iu', $line)
-            || preg_match('/^KUNCI\s+JAWABAN/iu', $line);
+            || preg_match('/^(?:(?:TABEL\s+)?(?:KUNCI|KONCI)\s+JAWABAN|ANSWER\s+KEY|KEY\s+ANSWER)/iu', $line);
     }
 
     private function cleanText(?string $html): string
@@ -988,17 +990,17 @@ class WordQuestionImporter
             return false;
         }
 
-        return preg_match('/^(?:ESSAY|ESAI|URAIAN|ISIAN(?:\s+SINGKAT)?|SUBJEKTIF)(?:\b|$)/iu', $clean) === 1;
+        return preg_match('/^(?:ESSAY|ESAI|ESEY|URAIAN|PANANYA\s+URAIAN|ISIAN(?:\s+SINGKAT)?|SHORT\s+ANSWER|WRITING|SUBJEKTIF)(?:\b|$)/iu', $clean) === 1;
     }
 
     private function detectSectionType(string $cleanLine, ?string &$detectedType): bool
     {
-        if (preg_match('/^(?:BAGIAN\s+[IVX0-9A-Z]+[\.\:\-]?\s*|SOAL\s+)?(?:ESSAY|ESAI|URAIAN|ISIAN(?:\s+SINGKAT)?)(?:\b|\s*[:\-\/])/iu', $cleanLine)) {
+        if (preg_match('/^(?:(?:BAGIAN|BAG[EÉ]AN|PART|SECTION)\s+[IVX0-9A-Z]+[\.\:\-]?\s*|SOAL\s+)?(?:ESSAY|ESAI|ESEY|URAIAN|PANANYA\s+URAIAN|ISIAN(?:\s+SINGKAT)?|SHORT\s+ANSWER|WRITING)(?:\b|\s*[:\-\/])/iu', $cleanLine)) {
             $detectedType = 'essay';
             return true;
         }
 
-        if (preg_match('/^(?:BAGIAN\s+[IVX0-9A-Z]+[\.\:\-]?\s*|SOAL\s+)?(?:PILIHAN\s+GANDA(?:\s+KOMPLEKS)?|PG\s+KOMPLEKS|BENAR\s*(?:\/|ATAU)\s*SALAH|MENJODOHKAN)(?:\b|\s*[:\-\/])/iu', $cleanLine)) {
+        if (preg_match('/^(?:(?:BAGIAN|BAG[EÉ]AN|PART|SECTION)\s+[IVX0-9A-Z]+[\.\:\-]?\s*|SOAL\s+)?(?:PILIHAN\s+GANDA(?:\s+KOMPLEKS)?|PG\s+KOMPLEKS|MULTIPLE\s+CHOICE|BENAR\s*(?:\/|ATAU)\s*SALAH|BENER\s*(?:\/|ATAWA)\s*SALAH|LERES\s*(?:\/|ATAWA)\s*SALAH|TRUE\s*(?:\/|OR)\s*FALSE|MENJODOHKAN|NGAJODOHKEUN|NGAGAND[EÉ]NGKEUN|MATCHING|READING)(?:\b|\s*[:\-\/])/iu', $cleanLine)) {
             $detectedType = null;
             return true;
         }
@@ -1028,27 +1030,28 @@ class WordQuestionImporter
         $answer = trim($answer);
 
         if (
-            preg_match_all('/\d+\s*[\.\)\-]\s*([BSTF])/iu', $answer, $matches)
+            preg_match_all('/\d+\s*[\.\)\-]\s*([BSTFL])/iu', $answer, $matches)
         ) {
-            return implode(',', array_map('strtoupper', $matches[1]));
+            return implode(',', array_map(fn ($tok) => strtoupper($tok) === 'L' ? 'B' : strtoupper($tok), $matches[1]));
         }
 
         // Normalize hyphen separators between boolean/option tokens (e.g. "B - S - B - S")
-        if (preg_match('/^[BSTF\s,\-]+$/iu', $answer) && str_contains($answer, '-')) {
+        if (preg_match('/^[BSTFL\s,\-]+$/iu', $answer) && str_contains($answer, '-')) {
             $answer = str_replace('-', ',', $answer);
         }
 
         $compact = preg_replace('/\s+/u', '', $answer);
 
-        // 1. Cek apakah ini format boolean grid (B,S,B atau TRUE,FALSE,TRUE)
+        // 1. Cek apakah ini format boolean grid (B,S,B | TRUE,FALSE,TRUE | LERES,SALAH)
         $booleanParts = explode(',', $answer);
         $isBooleanList = true;
         $normalizedBooleans = [];
         
         foreach ($booleanParts as $part) {
             $p = trim($part);
-            if (preg_match('/^(TRUE|FALSE|BENAR|SALAH|T|F|B|S)$/iu', $p)) {
-                $normalizedBooleans[] = strtoupper(substr($p, 0, 1));
+            if (preg_match('/^(TRUE|FALSE|BENAR|BENER|LERES|SALAH|T|F|B|L|S)$/iu', $p)) {
+                $firstChar = strtoupper(substr($p, 0, 1));
+                $normalizedBooleans[] = $firstChar === 'L' ? 'B' : $firstChar;
             } else {
                 $isBooleanList = false;
                 break;
@@ -1097,7 +1100,7 @@ class WordQuestionImporter
             $onlyBoolean = true;
 
             foreach ($parts as $part) {
-                if (!in_array($part, ['B', 'S', 'T', 'F', 'TRUE', 'FALSE', 'BENAR', 'SALAH'], true)) {
+                if (!in_array($part, ['B', 'L', 'S', 'T', 'F', 'TRUE', 'FALSE', 'BENAR', 'BENER', 'LERES', 'SALAH'], true)) {
                     $onlyBoolean = false;
                     break;
                 }
@@ -1151,7 +1154,7 @@ class WordQuestionImporter
         $values = [];
 
         foreach ($parts as $index => $part) {
-            if (in_array($part, ['B', 'T', 'TRUE', 'BENAR'], true)) {
+            if (in_array($part, ['B', 'L', 'T', 'TRUE', 'BENAR', 'BENER', 'LERES'], true)) {
                 $values[$index] = 1;
             } elseif (in_array($part, ['S', 'F', 'FALSE', 'SALAH'], true)) {
                 $values[$index] = 0;
@@ -1184,7 +1187,10 @@ class WordQuestionImporter
         $headerText = implode(' ', $headers);
 
         return str_contains($headerText, 'no')
-            && (str_contains($headerText, 'kunci') || str_contains($headerText, 'answer') || str_contains($headerText, 'key'));
+            && (str_contains($headerText, 'kunci')
+                || str_contains($headerText, 'konci')
+                || str_contains($headerText, 'answer')
+                || str_contains($headerText, 'key'));
     }
 
     private function isHeaderMetadataTable($table): bool
@@ -1200,11 +1206,20 @@ class WordQuestionImporter
             $firstRowText .= ' ' . strtolower($this->cleanText($this->extractHtmlFromElement($cell)));
         }
 
-        if (str_contains($firstRowText, 'nama') && (str_contains($firstRowText, 'hari') || str_contains($firstRowText, 'tanggal') || str_contains($firstRowText, 'waktu'))) {
+        if ((str_contains($firstRowText, 'nama') || str_contains($firstRowText, 'nami') || str_contains($firstRowText, 'name'))
+            && (str_contains($firstRowText, 'hari')
+                || str_contains($firstRowText, 'dinten')
+                || str_contains($firstRowText, 'tanggal')
+                || str_contains($firstRowText, 'waktu')
+                || str_contains($firstRowText, 'date')
+                || str_contains($firstRowText, 'time')
+                || str_contains($firstRowText, 'subject'))) {
             return true;
         }
 
-        if (str_contains($firstRowText, 'materi') && str_contains($firstRowText, 'indikator') && str_contains($firstRowText, 'bentuk soal')) {
+        if ((str_contains($firstRowText, 'materi') || str_contains($firstRowText, 'material'))
+            && str_contains($firstRowText, 'indikator')
+            && (str_contains($firstRowText, 'bentuk soal') || str_contains($firstRowText, 'type'))) {
             return true;
         }
 
@@ -1343,9 +1358,13 @@ class WordQuestionImporter
 
         $hasStatement = str_contains($headerText, 'pernyataan')
             || str_contains($headerText, 'statement')
-            || str_contains($headerText, 'statements');
+            || str_contains($headerText, 'statements')
+            || str_contains($headerText, 'kalimah')
+            || str_contains($headerText, 'ungkara');
 
         $hasTrue = str_contains($headerText, 'benar')
+            || str_contains($headerText, 'bener')
+            || str_contains($headerText, 'leres')
             || str_contains($headerText, 'true');
 
         $hasFalse = str_contains($headerText, 'salah')
@@ -1373,11 +1392,20 @@ class WordQuestionImporter
 
         $headerText = implode(' ', $headers);
         $hasLeft = str_contains($headerText, 'premis')
+            || str_contains($headerText, 'premise')
             || str_contains($headerText, 'sisi kiri')
-            || str_contains($headerText, 'pernyataan');
+            || str_contains($headerText, 'pernyataan')
+            || str_contains($headerText, 'statement')
+            || str_contains($headerText, 'kalimah')
+            || str_contains($headerText, 'ungkara')
+            || str_contains($headerText, 'column a');
         $hasRight = str_contains($headerText, 'pasangan')
+            || str_contains($headerText, 'pair')
+            || str_contains($headerText, 'match')
+            || str_contains($headerText, 'answer')
+            || str_contains($headerText, 'jodoh')
             || str_contains($headerText, 'sisi kanan')
-            || str_contains($headerText, 'jodoh');
+            || str_contains($headerText, 'column b');
 
         return $hasLeft && $hasRight;
     }
@@ -1481,7 +1509,7 @@ class WordQuestionImporter
             return false;
         }
 
-        return preg_match('/^(v|x|✓|✔|√|check|checked|ya|y|benar|salah|true|false|t|f|1)$/iu', $value) === 1;
+        return preg_match('/^(v|x|✓|✔|√|check|checked|ya|y|yes|muhun|no|benar|bener|leres|salah|true|false|t|f|b|l|s|1)$/iu', $value) === 1;
     }
 
     private function extractHtmlFromElement($element): string
