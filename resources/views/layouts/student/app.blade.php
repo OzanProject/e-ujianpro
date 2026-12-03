@@ -90,9 +90,24 @@
         }
         
         .bottom-nav, .mobile-top-bar { display: none; }
+
+        body.exam-focus-mode {
+            background-color: #f1f5f9;
+        }
+        @media (max-width: 767.98px) {
+            body.exam-focus-mode {
+                padding-bottom: 16px !important;
+            }
+            body.exam-focus-mode .bottom-nav {
+                display: none !important;
+            }
+            body.exam-focus-mode .mobile-top-bar {
+                padding: 10px 16px;
+            }
+        }
     </style>
 </head>
-<body class="hold-transition layout-top-nav">
+<body class="hold-transition layout-top-nav @hasSection('exam_focus_mode') exam-focus-mode @endif">
 <div class="wrapper">
 
   <!-- Mobile Top Bar -->
@@ -153,55 +168,68 @@
 
   <!-- Content Wrapper. Contains page content -->
   <div class="content-wrapper">
-    <!-- Content Header (Page header) -->
-    <div class="content-header">
-      <div class="container">
-        <div class="row mb-2">
-          <div class="col-sm-6">
-            <h1 class="m-0"> @yield('page_title', 'Dashboard') </h1>
-          </div><!-- /.col -->
-        </div><!-- /.row -->
-      </div><!-- /.container-fluid -->
-    </div>
-    <!-- /.content-header -->
+    @hasSection('exam_focus_mode')
+      <!-- Main content (Exam Focus Mode) -->
+      <div class="content pt-3 pb-4">
+        <div class="container-fluid px-2 px-sm-3 px-lg-4">
+          @yield('content')
+        </div>
+      </div>
+    @else
+      <!-- Content Header (Page header) -->
+      <div class="content-header">
+        <div class="container">
+          <div class="row mb-2">
+            <div class="col-sm-6">
+              <h1 class="m-0"> @yield('page_title', 'Dashboard') </h1>
+            </div><!-- /.col -->
+          </div><!-- /.row -->
+        </div><!-- /.container-fluid -->
+      </div>
+      <!-- /.content-header -->
 
-    <!-- Main content -->
-    <div class="content">
-      <div class="container">
-        @yield('content')
-      </div><!-- /.container-fluid -->
-    </div>
-    <!-- /.content -->
+      <!-- Main content -->
+      <div class="content">
+        <div class="container">
+          @yield('content')
+        </div><!-- /.container-fluid -->
+      </div>
+      <!-- /.content -->
+    @endif
   </div>
   <!-- /.content-wrapper -->
 
-  <!-- Main Footer -->
-  <footer class="main-footer">
-    <!-- To the right -->
-    <div class="float-right d-none d-sm-inline">
-      Versi 1.0
-    </div>
-    <!-- Default to the left -->
-    <strong>Copyright &copy; {{ date('Y') }} <a href="#">{{ $globalInstitution->name ?? 'E-Ujian' }}</a>.</strong> All rights reserved.
-  </footer>
+  @unless(View::hasSection('exam_focus_mode'))
+    <!-- Main Footer -->
+    <footer class="main-footer">
+      <!-- To the right -->
+      <div class="float-right d-none d-sm-inline">
+        Versi 1.0
+      </div>
+      <!-- Default to the left -->
+      <strong>Copyright &copy; {{ date('Y') }} <a href="#">{{ $globalInstitution->name ?? 'E-Ujian' }}</a>.</strong> All rights reserved.
+    </footer>
+  @endunless
 </div>
 <!-- ./wrapper -->
 
-<!-- Bottom Navigation (Mobile only) -->
-<div class="bottom-nav">
-    <a href="{{ request()->route('subdomain') ? route('institution.student.dashboard', request()->route('subdomain')) : route('student.dashboard') }}" class="bottom-nav-item {{ Route::is('student.dashboard') || Route::is('institution.student.dashboard') ? 'active' : '' }}">
-        <i class="fas fa-home"></i>
-        <span>Home</span>
-    </a>
-    <a href="{{ request()->route('subdomain') ? route('institution.student.history.index', request()->route('subdomain')) : route('student.history.index') }}" class="bottom-nav-item {{ Route::is('student.history.*') || Route::is('institution.student.history.*') ? 'active' : '' }}">
-        <i class="fas fa-clipboard-list"></i>
-        <span>Riwayat</span>
-    </a>
-    <a href="#" class="bottom-nav-item text-danger" onclick="event.preventDefault(); if(confirm('Apakah Anda yakin ingin keluar?')) document.getElementById('mobile-logout').submit();">
-        <i class="fas fa-sign-out-alt"></i>
-        <span>Keluar</span>
-    </a>
-</div>
+@unless(View::hasSection('exam_focus_mode'))
+  <!-- Bottom Navigation (Mobile only) -->
+  <div class="bottom-nav">
+      <a href="{{ request()->route('subdomain') ? route('institution.student.dashboard', request()->route('subdomain')) : route('student.dashboard') }}" class="bottom-nav-item {{ Route::is('student.dashboard') || Route::is('institution.student.dashboard') ? 'active' : '' }}">
+          <i class="fas fa-home"></i>
+          <span>Home</span>
+      </a>
+      <a href="{{ request()->route('subdomain') ? route('institution.student.history.index', request()->route('subdomain')) : route('student.history.index') }}" class="bottom-nav-item {{ Route::is('student.history.*') || Route::is('institution.student.history.*') ? 'active' : '' }}">
+          <i class="fas fa-clipboard-list"></i>
+          <span>Riwayat</span>
+      </a>
+      <a href="#" class="bottom-nav-item text-danger" onclick="event.preventDefault(); if(confirm('Apakah Anda yakin ingin keluar?')) document.getElementById('mobile-logout').submit();">
+          <i class="fas fa-sign-out-alt"></i>
+          <span>Keluar</span>
+      </a>
+  </div>
+@endunless
 
 <!-- jQuery -->
 <script src="{{ asset('plugins/jquery/jquery.min.js') }}"></script>

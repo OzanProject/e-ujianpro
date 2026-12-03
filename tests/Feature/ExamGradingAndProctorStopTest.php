@@ -876,11 +876,13 @@ class ExamGradingAndProctorStopTest extends TestCase
         $this->assertNull($saved->answer_text);
         $this->assertFalse($saved->hasSubstantiveAnswer('matching'));
 
-        // Exam page reload should NOT mark nav-1 as answered
+        // Exam page reload should NOT mark nav-1 as answered and includes incomplete-submit blocker
         $examPage = $this->actingAs($this->student, 'student')
             ->get(route('student.exam.show', $session->id))
             ->assertOk();
         $examPage->assertDontSee('class="nav-item-btn answered" id="nav-1"', false);
+        $examPage->assertSee('Soal Belum Selesai!');
+        $examPage->assertSee('Jawaban belum dapat dikirim sebelum semua soal diisi.');
         // Right dropdown still shows distractor choice for student
         $examPage->assertSee('Ungu Pengecoh');
 
