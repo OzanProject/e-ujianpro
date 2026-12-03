@@ -181,6 +181,7 @@ Route::middleware(['auth', 'role:admin_lembaga,operator,pengajar'])->group(funct
     // Item Analysis
     Route::get('recap/item-analysis', [\App\Http\Controllers\Admin\RecapController::class, 'itemAnalysis'])->name('admin.recap.item_analysis');
     Route::get('recap/print-item-analysis', [\App\Http\Controllers\Admin\RecapController::class, 'printItemAnalysis'])->name('admin.recap.print_item_analysis');
+    Route::get('recap/export-item-analysis', [\App\Http\Controllers\Admin\RecapController::class, 'exportItemAnalysis'])->name('admin.recap.export_item_analysis');
     Route::get('recap/attempt/{id}', [\App\Http\Controllers\Admin\RecapController::class, 'showAttempt'])->name('admin.recap.show_attempt');
     Route::delete('recap/exam-result/reset/{exam_session_id}', [\App\Http\Controllers\Admin\RecapController::class, 'resetExamResult'])->name('admin.recap.reset_exam_result');
     Route::delete('recap/exam-result/delete-attempt/{id}', [\App\Http\Controllers\Admin\RecapController::class, 'deleteExamAttempt'])->name('admin.recap.delete_exam_attempt');

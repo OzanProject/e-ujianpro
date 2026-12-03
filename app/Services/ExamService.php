@@ -173,73 +173,7 @@ class ExamService
       }
 
       $groupId = $q->question_group_id ?? 'default';
-      $isCorrect = false;
-
-      if ($q->type === 'multiple_choice') {
-        $opt = $q->options->where('id', $ans->question_option_id)->first();
-        $isCorrect = $opt && $opt->is_correct;
-      } elseif ($q->type === 'multiple_choice_complex') {
-        $correctOptionIds = $q->options->where('is_correct', true)->pluck('id')->toArray();
-        $selectedOptionIds = [];
-        if ($ans->answer_text) {
-          $decoded = json_decode($ans->answer_text, true);
-          if (is_array($decoded)) {
-            $selectedOptionIds = array_map('intval', $decoded);
-          }
-        }
-        $correctOptionIds = array_map('intval', $correctOptionIds);
-        sort($correctOptionIds);
-        sort($selectedOptionIds);
-        $isCorrect = (!empty($correctOptionIds) && $correctOptionIds === $selectedOptionIds);
-      } elseif ($q->type === 'boolean_grid') {
-        $studentAnswers = [];
-        if ($ans->answer_text) {
-          $decoded = json_decode($ans->answer_text, true);
-          if (is_array($decoded)) {
-            $studentAnswers = $decoded;
-          }
-        }
-        if ($q->options->isEmpty()) {
-          $isCorrect = false;
-        } else {
-          $isCorrect = true;
-          foreach ($q->options as $opt) {
-            $expectedVal = $opt->is_correct ? "1" : "0";
-            $studentVal = isset($studentAnswers[$opt->id]) ? (string) $studentAnswers[$opt->id] : null;
-            if ($studentVal !== $expectedVal) {
-              $isCorrect = false;
-              break;
-            }
-          }
-        }
-      } elseif ($q->type === 'matching') {
-        $studentAnswers = [];
-        if ($ans->answer_text) {
-          $decoded = json_decode($ans->answer_text, true);
-          if (is_array($decoded)) {
-            $studentAnswers = $decoded;
-          }
-        }
-        $pairOptions = $q->options->filter(function ($opt) {
-          return $opt->is_correct
-            && trim(strip_tags((string) $opt->content)) !== ''
-            && trim(strip_tags((string) $opt->match_content)) !== '';
-        });
-
-        if ($pairOptions->isEmpty()) {
-          $isCorrect = false;
-        } else {
-          $isCorrect = true;
-          foreach ($pairOptions as $opt) {
-            $chosenOptionId = $studentAnswers[$opt->id] ?? null;
-            $chosenOption = $chosenOptionId ? $q->options->where('id', (int) $chosenOptionId)->first() : null;
-            if (!$chosenOption || trim((string) $chosenOption->match_content) !== trim((string) $opt->match_content)) {
-              $isCorrect = false;
-              break;
-            }
-          }
-        }
-      }
+      $isCorrect = $this->evaluateObjectiveAnswerCorrectness($q, $ans);
 
       // Sync correctness if changed (e.g. answer key changed)
       if ($persistChanges && $ans->is_correct != $isCorrect) {
@@ -253,6 +187,74 @@ class ExamService
     }
 
     return $groups;
+  }
+
+  /**
+   * Evaluate whether a student's objective answer matches the question's key.
+   */
+  public function evaluateObjectiveAnswerCorrectness(Question $q, ?ExamAnswer $ans): bool
+  {
+    if (!$ans || $q->type === 'essay') {
+      return false;
+    }
+
+    if ($q->type === 'multiple_choice') {
+      $opt = $q->options->where('id', $ans->question_option_id)->first();
+      return (bool) ($opt && $opt->is_correct);
+    }
+
+    if ($q->type === 'multiple_choice_complex') {
+      $correctOptionIds = $q->options->where('is_correct', true)->pluck('id')->map(fn ($id) => (int) $id)->toArray();
+      $selectedOptionIds = [];
+      if ($ans->answer_text) {
+        $decoded = json_decode($ans->answer_text, true);
+        if (is_array($decoded)) {
+          $selectedOptionIds = array_map('intval', $decoded);
+        }
+      }
+      sort($correctOptionIds);
+      sort($selectedOptionIds);
+      return !empty($correctOptionIds) && $correctOptionIds === $selectedOptionIds;
+    }
+
+    if ($q->type === 'boolean_grid') {
+      if ($q->options->isEmpty()) {
+        return false;
+      }
+      $studentAnswers = $ans->answer_text ? json_decode($ans->answer_text, true) : [];
+      if (!is_array($studentAnswers)) {
+        $studentAnswers = [];
+      }
+      foreach ($q->options as $opt) {
+        $expectedVal = $opt->is_correct ? '1' : '0';
+        $studentVal = isset($studentAnswers[$opt->id]) ? (string) $studentAnswers[$opt->id] : null;
+        if ($studentVal !== $expectedVal) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    if ($q->type === 'matching') {
+      $studentAnswers = $ans->answer_text ? json_decode($ans->answer_text, true) : [];
+      if (!is_array($studentAnswers)) {
+        $studentAnswers = [];
+      }
+      $pairOptions = $q->matchingPairs();
+      if ($pairOptions->isEmpty()) {
+        return false;
+      }
+      foreach ($pairOptions as $opt) {
+        $chosenOptionId = $studentAnswers[$opt->id] ?? null;
+        $chosenOption = $chosenOptionId ? $q->options->where('id', (int) $chosenOptionId)->first() : null;
+        if (!$chosenOption || trim((string) $chosenOption->match_content) !== trim((string) $opt->match_content)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    return false;
   }
 
   /**

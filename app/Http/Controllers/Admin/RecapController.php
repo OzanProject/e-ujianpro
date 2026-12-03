@@ -2,15 +2,20 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Exports\ItemAnalysisExport;
 use App\Http\Controllers\Controller;
 use App\Models\ExamAnswer;
 use App\Models\ExamAttempt;
 use App\Models\ExamSession;
+use App\Models\StudentGroup;
 use App\Models\Subject;
 use App\Services\ExamService;
+use App\Services\ItemAnalysisService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Maatwebsite\Excel\Facades\Excel;
 
 class RecapController extends Controller
 {
@@ -255,99 +260,90 @@ class RecapController extends Controller
             ->with('success', "Berhasil menghitung ulang nilai untuk $count peserta ujian. Semua nilai kompleks dan grid kini sudah terkoreksi dengan benar.");
     }
 
-    public function itemAnalysis(Request $request)
+    public function itemAnalysis(Request $request, ItemAnalysisService $itemAnalysisService)
     {
         $user = Auth::user();
-        
-        // Scope Exam Sessions
-        if ($user->role === 'pengajar') {
-            $examSessions = ExamSession::whereIn('subject_id', $user->subjects->pluck('id'))
-                                ->with(['subject', 'examPackage'])
-                                ->orderByDesc('start_time')
-                                ->get();
-        } else {
-            $creatorId = in_array($user->role, ['operator', 'pengajar']) ? $user->created_by : $user->id;
-            $subjects = \App\Models\Subject::where('created_by', $creatorId)->pluck('id');
-            $examSessions = ExamSession::whereIn('subject_id', $subjects)
-                                ->with(['subject', 'examPackage'])
-                                ->orderByDesc('start_time')
-                                ->get();
-        }
+        $examSessions = $this->getAccessibleSessionsForUser($user);
 
         $selectedSession = null;
-        $attempts = collect([]);
-        $questions = collect([]);
-        $kkm = $request->input('kkm', null);
+        $analysis = null;
+        $kkm = $request->filled('kkm') ? (float) $request->kkm : null;
+        $studentGroupId = $request->filled('student_group_id') ? (int) $request->student_group_id : null;
 
-        if ($request->has('exam_session_id') && $request->exam_session_id) {
-            $sessionCheck = $examSessions->where('id', $request->exam_session_id)->first();
-            
+        if ($request->filled('exam_session_id')) {
+            $sessionCheck = $examSessions->where('id', (int) $request->exam_session_id)->first();
+
             if ($sessionCheck) {
-                $selectedSession = ExamSession::with(['examPackage.questions.options'])->find($request->exam_session_id);
-                $questions = $selectedSession->examPackage->questions;
-                
-                $attempts = $selectedSession->attempts()
-                    ->with(['student.group', 'student', 'answers.option', 'answers.question']) 
-                    ->orderByDesc('score')
-                    ->get();
-                
-                if (is_null($kkm)) {
-                    $kkm = $selectedSession->getEffectiveKkm();
-                }
+                $selectedSession = ExamSession::with(['subject', 'examPackage'])->find($sessionCheck->id);
+                $kkm ??= $selectedSession->getEffectiveKkm();
+                $analysis = $itemAnalysisService->analyzeSession($selectedSession, $kkm, $studentGroupId);
             }
         }
-        
-        if (is_null($kkm)) {
-            $kkm = 75;
-        }
 
+        $kkm ??= 75.0;
         $baseRoute = $this->getBaseRoute();
-        return view('admin.recap.item_analysis', compact('examSessions', 'selectedSession', 'attempts', 'questions', 'kkm', 'baseRoute'));
+
+        return view('admin.recap.item_analysis', compact(
+            'examSessions',
+            'selectedSession',
+            'analysis',
+            'kkm',
+            'studentGroupId',
+            'baseRoute'
+        ));
     }
 
-    public function printItemAnalysis(Request $request)
+    public function printItemAnalysis(Request $request, ItemAnalysisService $itemAnalysisService)
     {
         $user = Auth::user();
-        $selectedSession = ExamSession::with(['examPackage.questions.options', 'examPackage.subject.creator'])->find($request->exam_session_id);
+        $selectedSession = ExamSession::with(['subject', 'examPackage.subject.creator'])->find($request->exam_session_id);
 
         if (!$selectedSession) {
             abort(404);
         }
 
-        $hasAccess = false;
-        if ($user->role === 'pengajar') {
-             $allowedSubjectIds = $user->subjects->pluck('id')->toArray();
-             if (in_array($selectedSession->subject_id, $allowedSubjectIds)) {
-                 $hasAccess = true;
-             }
-        } else {
-             $creatorId = in_array($user->role, ['operator', 'pengajar']) ? $user->created_by : $user->id;
-             if ($selectedSession->subject->created_by == $creatorId) {
-                 $hasAccess = true;
-             }
+        $this->authorizeSessionAccess($user, $selectedSession);
+
+        $kkm = $request->filled('kkm') ? (float) $request->kkm : $selectedSession->getEffectiveKkm();
+        $studentGroupId = $request->filled('student_group_id') ? (int) $request->student_group_id : null;
+        $selectedGroupName = $studentGroupId
+            ? StudentGroup::withoutGlobalScope('created_by')->where('id', $studentGroupId)->value('name')
+            : null;
+
+        $analysis = $itemAnalysisService->analyzeSession($selectedSession, $kkm, $studentGroupId);
+
+        $subjectOwnerId = $selectedSession->subject?->created_by ?? $selectedSession->created_by;
+        $institution = \App\Models\Institution::where('user_id', $subjectOwnerId)->first()
+            ?? \App\Models\Institution::where('user_id', $user->getInstitutionId())->first();
+
+        return view('admin.recap.print_item_analysis', compact(
+            'selectedSession',
+            'analysis',
+            'kkm',
+            'studentGroupId',
+            'selectedGroupName',
+            'institution'
+        ));
+    }
+
+    public function exportItemAnalysis(Request $request, ItemAnalysisService $itemAnalysisService)
+    {
+        $user = Auth::user();
+        $selectedSession = ExamSession::with(['subject', 'examPackage'])->find($request->exam_session_id);
+
+        if (!$selectedSession) {
+            abort(404);
         }
 
-        if (!$hasAccess && $user->role !== 'super_admin') {
-            abort(403, 'Unauthorized access.');
-        }
+        $this->authorizeSessionAccess($user, $selectedSession);
 
-        $kkm = $request->input('kkm', $selectedSession->getEffectiveKkm());
-        $questions = $selectedSession->examPackage->questions;
+        $kkm = $request->filled('kkm') ? (float) $request->kkm : $selectedSession->getEffectiveKkm();
+        $studentGroupId = $request->filled('student_group_id') ? (int) $request->student_group_id : null;
 
-        $attempts = $selectedSession->attempts()
-            ->with(['student.group', 'student', 'answers.option', 'answers.question'])
-            ->orderByDesc('score')
-            ->get();
+        $analysis = $itemAnalysisService->analyzeSession($selectedSession, $kkm, $studentGroupId);
+        $filename = 'analisis-butir-soal-' . Str::slug($selectedSession->title ?: 'ujian') . '.xlsx';
 
-        $subjectOwnerId = $selectedSession->subject->created_by;
-        $institution = \App\Models\Institution::where('user_id', $subjectOwnerId)->first();
-
-        if (!$institution) {
-             $creatorId = in_array($user->role, ['operator', 'pengajar']) ? $user->created_by : $user->id;
-             $institution = \App\Models\Institution::where('user_id', $creatorId)->first();
-        }
-
-        return view('admin.recap.print_item_analysis', compact('selectedSession', 'attempts', 'questions', 'kkm', 'institution'));
+        return Excel::download(new ItemAnalysisExport($selectedSession, $analysis, $kkm), $filename);
     }
 
     public function showAttempt(Request $request, $p1, $p2 = null)
