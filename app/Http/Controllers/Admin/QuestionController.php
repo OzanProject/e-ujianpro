@@ -842,6 +842,11 @@ class QuestionController extends Controller
             $matchTable->addCell(5000)->addText($pair[1]);
         }
 
+        $section->addTextBreak(1);
+        $section->addText('BAGIAN V: ESSAY / URAIAN', ['bold' => true]);
+        $section->addText('6. Jelaskan perbedaan antara perulangan for dan while dalam pemrograman!');
+        $section->addText('Tipe: Essay');
+
         $section->addTextBreak(2);
         $section->addText('TABEL KUNCI JAWABAN', ['bold' => true, 'size' => 12], ['alignment' => 'center']);
         $section->addText('(Letakkan tabel ini di halaman paling akhir dokumen)', ['italic' => true, 'size' => 9], ['alignment' => 'center']);
@@ -860,6 +865,7 @@ class QuestionController extends Controller
             ['2', 'B', 'A,C,D', 'Sedang'],
             ['3', 'A,C', 'B,D', 'Sedang'],
             ['4', 'B,S,B,B', '-', 'Sulit'],
+            ['6', 'ESSAY', '-', 'Sedang'],
         ];
 
         foreach ($exampleKeys as $row) {

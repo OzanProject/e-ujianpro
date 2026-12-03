@@ -175,6 +175,13 @@ class ZipQuestionImportTest extends TestCase
         $match->addCell(4000)->addText('Prancis');
         $match->addCell(4000)->addText('Paris');
 
+        $section->addText('BAGIAN D. ESSAY / URAIAN');
+        $section->addText('4. Jelaskan dua manfaat utama algoritma:');
+        $section->addText('a. Efisiensi waktu');
+        $section->addText('b. Kejelasan alur kerja');
+        $section->addText('5. Berikan contoh penerapan logika percabangan!');
+        $section->addText('Kunci: Uraian');
+
         $section->addText('C. Kunci Jawaban');
         $keyTable = $section->addTable();
         $keyTable->addRow();
@@ -189,6 +196,10 @@ class ZipQuestionImportTest extends TestCase
         $keyTable->addCell(1000)->addText('2');
         $keyTable->addCell(3000)->addText('B – S');
         $keyTable->addCell(4000)->addText('Pernyataan 1 benar, 2 salah.');
+        $keyTable->addRow();
+        $keyTable->addCell(1000)->addText('4');
+        $keyTable->addCell(3000)->addText('ESSAY');
+        $keyTable->addCell(4000)->addText('Penilaian rubrik uraian.');
 
         $tempDocx = tempnam(sys_get_temp_dir(), 'test_docx_') . '.docx';
         \PhpOffice\PhpWord\IOFactory::createWriter($phpWord, 'Word2007')->save($tempDocx);
@@ -215,7 +226,7 @@ class ZipQuestionImportTest extends TestCase
             $response->assertSessionHas('success');
 
             $questions = Question::with('options')->orderBy('id')->get();
-            $this->assertCount(3, $questions);
+            $this->assertCount(5, $questions);
             $this->assertEquals('multiple_choice', $questions[0]->type);
             $this->assertTrue((bool) $questions[0]->options[1]->is_correct);
             $this->assertEquals('boolean_grid', $questions[1]->type);
@@ -223,10 +234,59 @@ class ZipQuestionImportTest extends TestCase
             $this->assertFalse((bool) $questions[1]->options[1]->is_correct);
             $this->assertEquals('matching', $questions[2]->type);
             $this->assertEquals('Tokyo', $questions[2]->options[0]->match_content);
+            $this->assertEquals('essay', $questions[3]->type);
+            $this->assertStringContainsString('Efisiensi waktu', $questions[3]->content);
+            $this->assertCount(0, $questions[3]->options);
+            $this->assertEquals('essay', $questions[4]->type);
             $this->assertEquals($this->admin->id, $questions[0]->created_by);
         } finally {
             @unlink($tempDocx);
             @unlink($tempZip);
+        }
+    }
+
+    public function test_standalone_docx_import_detects_essay_by_marker_without_importing_instructions(): void
+    {
+        $phpWord = new \PhpOffice\PhpWord\PhpWord();
+        $section = $phpWord->addSection();
+
+        $section->addText('ATURAN PENULISAN:');
+        $section->addText('1. Aturan penulisan jangan diimport.');
+        $section->addText('2. Opsi ditulis A sampai E.');
+
+        $section->addText('BAGIAN I: PILIHAN GANDA');
+        $section->addText('1. Berapa hasil 1 + 1?');
+        $section->addText('A. 1');
+        $section->addText('B. 2');
+        $section->addText('Kunci: B');
+
+        $section->addText('2. Jelaskan cara kerja CPU komputer!');
+        $section->addText('Tipe: Essay');
+        $section->addText('Tingkat: Sedang');
+
+        $tempDocx = tempnam(sys_get_temp_dir(), 'test_standalone_essay_') . '.docx';
+        \PhpOffice\PhpWord\IOFactory::createWriter($phpWord, 'Word2007')->save($tempDocx);
+
+        try {
+            $uploaded = new UploadedFile($tempDocx, 'soal_essay.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', null, true);
+
+            $response = $this->actingAs($this->admin, 'web')
+                ->post(route('admin.question.import'), [
+                    'subject_id' => $this->subject->id,
+                    'file' => $uploaded,
+                ]);
+
+            $response->assertRedirect(route('admin.question.index', ['subject_id' => $this->subject->id]));
+            $response->assertSessionHas('success');
+
+            $questions = Question::orderBy('id')->get();
+            $this->assertCount(2, $questions);
+            $this->assertEquals('multiple_choice', $questions[0]->type);
+            $this->assertEquals('essay', $questions[1]->type);
+            $this->assertEquals('medium', $questions[1]->difficulty);
+            $this->assertStringContainsString('CPU komputer', $questions[1]->content);
+        } finally {
+            @unlink($tempDocx);
         }
     }
 

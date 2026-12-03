@@ -93,6 +93,7 @@ class WordQuestionImporter
         $currentQuestion = null;
         $pendingReading = '';
         $inGeneralInstructions = false;
+        $currentSectionType = null;
 
         foreach ($rawLines as $i => $line) {
             $line = trim((string) $line);
@@ -104,16 +105,23 @@ class WordQuestionImporter
                 continue;
             }
 
-            if (!$hasImage && preg_match('/^PETUNJUK\s+UMUM/iu', $cleanLine)) {
+            if (!$hasImage && preg_match('/^(?:PETUNJUK\s+UMUM|ATURAN\s+PENULISAN)/iu', $cleanLine)) {
                 $inGeneralInstructions = true;
                 continue;
             }
 
-            if ($inGeneralInstructions) {
-                if (preg_match('/^(?:BAGIAN\s|SOAL\s|PILIHAN\s+GANDA|ESSAY|URAIAN|MENJODOHKAN)/iu', $cleanLine)) {
-                    $inGeneralInstructions = false;
-                }
+            if (!$hasImage && $this->detectSectionType($cleanLine, $detectedSection)) {
+                $inGeneralInstructions = false;
+                $currentSectionType = $detectedSection;
                 continue;
+            }
+
+            if ($inGeneralInstructions) {
+                if (preg_match('/^(?:BAGIAN\s|SOAL\s|PILIHAN\s+GANDA|ESSAY|ESAI|URAIAN|MENJODOHKAN|BENAR\s*(?:\/|ATAU)\s*SALAH)/iu', $cleanLine)) {
+                    $inGeneralInstructions = false;
+                } else {
+                    continue;
+                }
             }
 
             // Deteksi baris tabel markdown kunci jawaban di teks biasa: "| 1 | A | B, C | L2/Sedang |"
@@ -135,7 +143,7 @@ class WordQuestionImporter
                 continue;
             }
 
-            if (preg_match('/^KUNCI\s+JAWABAN/iu', $cleanLine)) {
+            if (preg_match('/^(?:TABEL\s+)?KUNCI\s+JAWABAN/iu', $cleanLine)) {
                 break;
             }
 
@@ -186,6 +194,9 @@ class WordQuestionImporter
 
                 $answerData = $this->answerMap[$number] ?? [];
                 $answer = $answerData['answer'] ?? '';
+                if ($answer === '' && $currentSectionType === 'essay' && empty($splitData['options'])) {
+                    $answer = 'ESSAY';
+                }
 
                 $currentQuestion = [
                     'number' => $number,
@@ -195,6 +206,7 @@ class WordQuestionImporter
                     'answer' => $answer,
                     'difficulty' => $answerData['difficulty'] ?? 'easy',
                     'type' => $this->detectQuestionType($answer),
+                    'section_type' => $currentSectionType,
                 ];
 
                 $pendingReading = '';
@@ -209,7 +221,7 @@ class WordQuestionImporter
              * A. OneB. TwoC. ThreeD. Four
              * Spasi setelah huruf diizinkan: A . Jawaban
              */
-            if ($currentQuestion && preg_match('/^(?:[\x{2610}\x{2611}\x{25A1}\x{25A0}]\s*|\[\s*[xXvV✓✔]?\s*\]\s*)?(?:\(\s*([A-Ea-e])\s*\)|([A-Ea-e])\s*[\.\):]?)\s*(.*)/iu', $cleanLine, $optionMatches)) {
+            if ($currentQuestion && ($currentQuestion['type'] ?? '') !== 'essay' && preg_match('/^(?:[\x{2610}\x{2611}\x{25A1}\x{25A0}]\s*|\[\s*[xXvV✓✔]?\s*\]\s*)?(?:\(\s*([A-Ea-e])\s*\)|([A-Ea-e])\s*[\.\):]?)\s*(.*)/iu', $cleanLine, $optionMatches)) {
                 $inlineOptions = $this->extractInlineOptions($line);
 
                 if (count($inlineOptions) >= 2) {
@@ -234,7 +246,7 @@ class WordQuestionImporter
             /*
              * Support opsi dari bullet/list Word.
              */
-            if ($currentQuestion && !$hasImage && preg_match('/^\[LIST_ITEM_MARKER\]\s*(.*)/iu', $cleanLine)) {
+            if ($currentQuestion && ($currentQuestion['type'] ?? '') !== 'essay' && !$hasImage && preg_match('/^\[LIST_ITEM_MARKER\]\s*(.*)/iu', $cleanLine)) {
                 $optionIndex = count($currentQuestion['options']);
 
                 if ($optionIndex <= 4) {
@@ -262,6 +274,14 @@ class WordQuestionImporter
                 $answer = $this->normalizeAnswer($answerMatches[1]);
                 $currentQuestion['answer'] = $answer;
                 $currentQuestion['type'] = $this->detectQuestionType($answer);
+                continue;
+            }
+
+            if ($currentQuestion && !$hasImage && preg_match('/^(?:Tipe|Jenis|Type|Bentuk(?:\s+Soal)?):\s*(.*)/iu', $cleanLine, $typeMatches)) {
+                if ($this->isEssayKeyword($typeMatches[1])) {
+                    $currentQuestion['answer'] = 'ESSAY';
+                    $currentQuestion['type'] = 'essay';
+                }
                 continue;
             }
 
@@ -330,7 +350,7 @@ class WordQuestionImporter
              * Ini memperbaiki kasus Bahasa Inggris nomor 12:
              * pertanyaan + opsi terpisah oleh gambar/halaman.
              */
-            if (empty($questionData['options'])) {
+            if (($questionData['type'] ?? '') !== 'essay' && empty($questionData['options'])) {
                 $rescued = $this->rescueOptionsFromRawLines($rawLines, (int) $number);
 
                 if (!empty($rescued['options'])) {
@@ -349,6 +369,18 @@ class WordQuestionImporter
             if (isset($this->answerMap[$number])) {
                 $questionData['answer'] = $questionData['answer'] ?: $this->answerMap[$number]['answer'];
                 $questionData['difficulty'] = $this->answerMap[$number]['difficulty'] ?? $questionData['difficulty'];
+                $questionData['type'] = $this->detectQuestionType($questionData['answer']);
+            }
+
+            // If inside an Essay section or answer resolves to ESSAY, ensure type stays essay
+            if (($questionData['section_type'] ?? null) === 'essay' && empty($questionData['options']) && empty($questionData['answer'])) {
+                $questionData['answer'] = 'ESSAY';
+                $questionData['type'] = 'essay';
+            }
+
+            // If options were appended later after initial parsing inside an essay section without ESSAY key, revert to objective detection
+            if (!empty($questionData['options']) && ($questionData['answer'] ?? '') === 'ESSAY' && ($questionData['section_type'] ?? null) === 'essay') {
+                $questionData['answer'] = $this->answerMap[$number]['answer'] ?? '';
                 $questionData['type'] = $this->detectQuestionType($questionData['answer']);
             }
 
@@ -655,7 +687,7 @@ class WordQuestionImporter
             return false;
         }
 
-        foreach (['KUNCI:', 'JAWABAN:', 'ANSWER:', 'KEY:', 'TINGKAT:', 'KESULITAN:', 'LEVEL:', 'DIFFICULTY:'] as $prefix) {
+        foreach (['KUNCI:', 'JAWABAN:', 'ANSWER:', 'KEY:', 'TIPE:', 'JENIS:', 'TYPE:', 'BENTUK:', 'BENTUK SOAL:', 'TINGKAT:', 'KESULITAN:', 'LEVEL:', 'DIFFICULTY:'] as $prefix) {
             if (str_starts_with($upper, $prefix)) {
                 return false;
             }
@@ -949,9 +981,42 @@ class WordQuestionImporter
         return trim($text);
     }
 
+    private function isEssayKeyword(?string $value): bool
+    {
+        $clean = trim((string) $value);
+        if ($clean === '') {
+            return false;
+        }
+
+        return preg_match('/^(?:ESSAY|ESAI|URAIAN|ISIAN(?:\s+SINGKAT)?|SUBJEKTIF)(?:\b|$)/iu', $clean) === 1;
+    }
+
+    private function detectSectionType(string $cleanLine, ?string &$detectedType): bool
+    {
+        if (preg_match('/^(?:BAGIAN\s+[IVX0-9A-Z]+[\.\:\-]?\s*|SOAL\s+)?(?:ESSAY|ESAI|URAIAN|ISIAN(?:\s+SINGKAT)?)(?:\b|\s*[:\-\/])/iu', $cleanLine)) {
+            $detectedType = 'essay';
+            return true;
+        }
+
+        if (preg_match('/^(?:BAGIAN\s+[IVX0-9A-Z]+[\.\:\-]?\s*|SOAL\s+)?(?:PILIHAN\s+GANDA(?:\s+KOMPLEKS)?|PG\s+KOMPLEKS|BENAR\s*(?:\/|ATAU)\s*SALAH|MENJODOHKAN)(?:\b|\s*[:\-\/])/iu', $cleanLine)) {
+            $detectedType = null;
+            return true;
+        }
+
+        return false;
+    }
+
     private function normalizeAnswer(?string $answer): string
     {
+        if ($this->isEssayKeyword($answer)) {
+            return 'ESSAY';
+        }
+
         $answer = strtoupper(trim((string) $answer));
+
+        if ($answer === 'MATCHING') {
+            return 'MATCHING';
+        }
 
         $answer = str_replace(
             ["\xc2\xa0", '&nbsp;', '；', ';', '/', '|', '，', "\xe2\x80\x93", "\xe2\x80\x94", '–', '—'],
@@ -1010,7 +1075,13 @@ class WordQuestionImporter
 
     private function detectQuestionType(?string $answer): string
     {
-        if (strtoupper(trim((string) $answer)) === 'MATCHING') {
+        $upper = strtoupper(trim((string) $answer));
+
+        if ($upper === 'ESSAY') {
+            return 'essay';
+        }
+
+        if ($upper === 'MATCHING') {
             return 'matching';
         }
 

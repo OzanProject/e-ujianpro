@@ -393,7 +393,7 @@
                         <ul>
                             <li><strong>Tipe Soal yang Didukung:</strong> Pilihan Ganda Tunggal (<code>PG</code>), PG Kompleks (banyak jawaban benar), Benar/Salah Grid (tabel pernyataan), Menjodohkan (<code>Matching</code> + opsi pengecoh), dan Uraian/Esai.</li>
                             <li><strong>Input Manual:</strong> Editor mendukung format teks kaya, gambar, tabel, dan rumus, serta opsi <strong>Data Bacaan</strong> (stimulus bersama untuk beberapa soal) dan <strong>Grup Soal</strong> (untuk pengelompokan skor/skala).</li>
-                            <li><strong>Import Excel / Word / ZIP:</strong> Gunakan fitur import untuk memasukkan banyak soal sekaligus. <strong>Import ZIP</strong> sangat disarankan jika soal Word (<code>.docx</code>) berisi banyak gambar karena gambar dan variasi 5 tipe soal ikut terimpor otomatis.</li>
+                            <li><strong>Import Excel / Word / ZIP:</strong> Gunakan fitur import untuk memasukkan banyak soal sekaligus. <strong>Import ZIP</strong> sangat disarankan jika soal Word (<code>.docx</code>) berisi banyak gambar maupun campuran 5 tipe soal (termasuk soal <strong>Esai/Uraian</strong> lewat bagian <code>BAGIAN ESSAY/URAIAN</code>, baris <code>Tipe: Essay</code>/<code>Kunci: ESSAY</code>, atau kolom kunci tabel bernilai <code>ESSAY</code>).</li>
                             <li><strong>Aksi Massal di Bank Soal:</strong> Centang beberapa soal sekaligus untuk <em>Beri Tag</em>, <em>Pindah Mata Pelajaran</em> (misal memindahkan soal lama ke mapel per tingkat baru), atau <em>Hapus Massal</em>. Tersedia juga cetak <strong>Kartu Soal</strong> dan Export Word.</li>
                         </ul>
 
