@@ -185,8 +185,12 @@ class ExamPackageController extends Controller
 
         $examPackage->load(['subject', 'questions:id']);
 
+        $user = auth()->user();
         $query = Question::where('subject_id', $examPackage->subject_id)
             ->with('options');
+        if ($user->role === 'pengajar') {
+            $user->scopeQuestionQueryForTeacher($query);
+        }
 
         if ($request->filled('q')) {
             $query->where('content', 'like', '%' . $request->q . '%');
@@ -208,7 +212,10 @@ class ExamPackageController extends Controller
 
         // Limit to 200 to keep rendering fast, while visible_question_ids preserves hidden selections on save.
         $questions = $query->latest()->limit(200)->get();
-        $tags = Tag::orderBy('name')->get();
+        $assignedTagIds = $user->assignedTagIds();
+        $tags = !empty($assignedTagIds)
+            ? $user->tags()->orderBy('name')->get()
+            : Tag::orderBy('name')->get();
         $baseRoute = $this->getBaseRoute();
 
         return view('admin.exam_package.show', compact('examPackage', 'questions', 'tags', 'baseRoute'));
@@ -229,8 +236,12 @@ class ExamPackageController extends Controller
             'has_visible_scope' => 'nullable|boolean',
         ]);
 
-        $selectedIds = Question::where('subject_id', $examPackage->subject_id)
-            ->whereIn('id', $request->input('questions', []))
+        $selectedQuery = Question::where('subject_id', $examPackage->subject_id)
+            ->whereIn('id', $request->input('questions', []));
+        if (auth()->user()->role === 'pengajar') {
+            auth()->user()->scopeQuestionQueryForTeacher($selectedQuery);
+        }
+        $selectedIds = $selectedQuery
             ->pluck('id')
             ->all();
 
@@ -315,6 +326,9 @@ class ExamPackageController extends Controller
         ]);
 
         $query = Question::where('subject_id', $examPackage->subject_id);
+        if (auth()->user()->role === 'pengajar') {
+            auth()->user()->scopeQuestionQueryForTeacher($query);
+        }
 
         if ($request->type && $request->type !== 'all') {
             $query->where('type', $request->type);
@@ -341,6 +355,9 @@ class ExamPackageController extends Controller
         $this->authorizePackageAccess($examPackage);
 
         $query = Question::where('subject_id', $examPackage->subject_id);
+        if (auth()->user()->role === 'pengajar') {
+            auth()->user()->scopeQuestionQueryForTeacher($query);
+        }
 
         if ($request->filled('tag')) {
             $query->whereHas('tags', function ($q) use ($request) {

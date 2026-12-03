@@ -3,8 +3,10 @@
 namespace App\Imports;
 
 use App\Models\Subject;
+use App\Models\Tag;
 use App\Models\User;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Maatwebsite\Excel\Concerns\ToModel;
 use Maatwebsite\Excel\Concerns\WithHeadingRow;
 
@@ -32,12 +34,15 @@ class TeachersImport implements ToModel, WithHeadingRow
         $email = mb_strtolower(trim((string) ($row['email'] ?? $row['username'] ?? '')));
         $passwordOpsional = trim((string) ($row['password_opsional'] ?? $row['password'] ?? ''));
 
-        // Find subject column dynamically (handle variations in naming)
+        // Find subject and optional tag/tingkat columns dynamically
         $subjectsString = '';
+        $tagsString = '';
         foreach ($row as $key => $val) {
-            if (str_contains((string) $key, 'mata_pelajaran') || str_contains((string) $key, 'subject') || str_contains((string) $key, 'mapel')) {
+            $keyStr = (string) $key;
+            if ($subjectsString === '' && (str_contains($keyStr, 'mata_pelajaran') || str_contains($keyStr, 'subject') || str_contains($keyStr, 'mapel'))) {
                 $subjectsString = trim((string) $val);
-                break;
+            } elseif ($tagsString === '' && (str_contains($keyStr, 'tag') || str_contains($keyStr, 'tingkat') || str_contains($keyStr, 'kelas'))) {
+                $tagsString = trim((string) $val);
             }
         }
 
@@ -104,6 +109,31 @@ class TeachersImport implements ToModel, WithHeadingRow
                     $user->subjects()->syncWithoutDetaching($subjectIds);
                 } else {
                     $user->subjects()->sync($subjectIds);
+                }
+            }
+        }
+
+        // Process optional teaching tags / levels (e.g. "Kelas 7, Kelas 9")
+        if ($tagsString !== '' && Schema::hasTable('tags') && Schema::hasTable('tag_user')) {
+            $tagNames = array_filter(array_map('trim', explode(',', $tagsString)));
+            $tagIds = [];
+            foreach ($tagNames as $tagName) {
+                $cleanName = trim(preg_replace('/\s+/', ' ', $tagName));
+                if ($cleanName === '') {
+                    continue;
+                }
+                $tag = Tag::whereRaw('LOWER(name) = ?', [mb_strtolower($cleanName)])->first();
+                if (!$tag) {
+                    $tag = Tag::create(['name' => $cleanName]);
+                }
+                $tagIds[] = $tag->id;
+            }
+
+            if (!empty($tagIds)) {
+                if ($isExisting) {
+                    $user->tags()->syncWithoutDetaching($tagIds);
+                } else {
+                    $user->tags()->sync($tagIds);
                 }
             }
         }

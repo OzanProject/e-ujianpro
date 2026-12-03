@@ -3,10 +3,13 @@
 namespace Tests\Feature;
 
 use App\Imports\TeachersImport;
+use App\Models\ExamPackage;
 use App\Models\ExamRoom;
 use App\Models\ExamSession;
 use App\Models\Institution;
+use App\Models\Question;
 use App\Models\Subject;
+use App\Models\Tag;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Database\Schema\Blueprint;
@@ -171,6 +174,80 @@ class TeacherManagementTest extends TestCase
             $table->unsignedBigInteger('user_id');
             $table->unsignedBigInteger('exam_room_id');
             $table->timestamps();
+        });
+
+        Schema::create('tags', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('slug')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('tag_user', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('tag_id');
+            $table->unsignedBigInteger('user_id');
+            $table->timestamps();
+        });
+
+        Schema::create('reading_texts', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('subject_id');
+            $table->string('code')->nullable();
+            $table->string('title')->nullable();
+            $table->longText('content');
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('question_groups', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('subject_id');
+            $table->string('name');
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('questions', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('subject_id');
+            $table->unsignedBigInteger('reading_text_id')->nullable();
+            $table->unsignedBigInteger('question_group_id')->nullable();
+            $table->longText('content');
+            $table->string('type')->default('multiple_choice');
+            $table->string('difficulty')->default('easy');
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('question_options', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('question_id');
+            $table->text('content');
+            $table->text('match_content')->nullable();
+            $table->boolean('is_correct')->default(false);
+            $table->timestamps();
+        });
+
+        Schema::create('question_tag', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('question_id');
+            $table->unsignedBigInteger('tag_id');
+        });
+
+        Schema::create('exam_packages', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('subject_id');
+            $table->string('name');
+            $table->string('code')->nullable();
+            $table->unsignedBigInteger('created_by')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('exam_package_question', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('exam_package_id');
+            $table->unsignedBigInteger('question_id');
         });
     }
 
@@ -538,5 +615,120 @@ class TeacherManagementTest extends TestCase
         $operatorPdf->assertSee('215mm 330mm portrait', false);
         $operatorPdf->assertSee('DAFTAR DATA OPERATOR LEMBAGA');
         $operatorPdf->assertSee('Operator SMPN A');
+    }
+
+    public function test_teacher_teaching_tags_filter_index_questions_and_exam_packages(): void
+    {
+        // Admin creates Pa Risjan (MTK + Tag Kelas 7) and Pa Nurjaman (MTK + Tag Kelas 9)
+        $this->actingAs($this->admin)->post(route('admin.teacher.store'), [
+            'name' => 'Pa Risjan',
+            'email' => 'risjan@test.sch.id',
+            'password' => 'Password123!',
+            'password_confirmation' => 'Password123!',
+            'subjects' => [$this->subjectMath->id],
+            'new_tags' => 'Kelas 7',
+        ])->assertRedirect(route('admin.teacher.index'));
+
+        $this->actingAs($this->admin)->post(route('admin.teacher.store'), [
+            'name' => 'Pa Nurjaman',
+            'email' => 'nurjaman@test.sch.id',
+            'password' => 'Password123!',
+            'password_confirmation' => 'Password123!',
+            'subjects' => [$this->subjectMath->id],
+            'new_tags' => 'Kelas 9',
+        ])->assertRedirect(route('admin.teacher.index'));
+
+        // Unrestricted teacher (no tags)
+        $unrestricted = User::create([
+            'name' => 'Guru Umum MTK',
+            'email' => 'umum@test.sch.id',
+            'password' => Hash::make('password'),
+            'role' => 'pengajar',
+            'status' => 'active',
+            'created_by' => $this->admin->id,
+        ]);
+        $unrestricted->subjects()->sync([$this->subjectMath->id]);
+
+        $tag7 = Tag::where('name', 'Kelas 7')->firstOrFail();
+        $tag9 = Tag::where('name', 'Kelas 9')->firstOrFail();
+
+        // /admin/teacher shows tags & filters by tag_id
+        $indexRes = $this->actingAs($this->admin)->get(route('admin.teacher.index', ['tag_id' => $tag7->id]));
+        $indexRes->assertStatus(200);
+        $indexRes->assertSee('Pa Risjan');
+        $indexRes->assertSee('Kelas 7');
+        $indexRes->assertDontSee('Pa Nurjaman');
+
+        // Create two Math questions with different tags
+        $q7 = Question::withoutGlobalScope('created_by')->create([
+            'subject_id' => $this->subjectMath->id,
+            'content' => 'Soal Pecahan Kelas 7 Unik',
+            'type' => 'essay',
+            'created_by' => $this->admin->id,
+        ]);
+        $q7->tags()->sync([$tag7->id]);
+
+        $q9 = Question::withoutGlobalScope('created_by')->create([
+            'subject_id' => $this->subjectMath->id,
+            'content' => 'Soal Persamaan Kuadrat Kelas 9 Unik',
+            'type' => 'essay',
+            'created_by' => $this->admin->id,
+        ]);
+        $q9->tags()->sync([$tag9->id]);
+
+        $paRisjan = User::where('email', 'risjan@test.sch.id')->firstOrFail();
+
+        // Pa Risjan only sees Kelas 7 questions on Bank Soal
+        $qIndexRisjan = $this->actingAs($paRisjan)->get(route('pengajar.question.index'));
+        $qIndexRisjan->assertStatus(200);
+        $qIndexRisjan->assertSee('Soal Pecahan Kelas 7 Unik');
+        $qIndexRisjan->assertDontSee('Soal Persamaan Kuadrat Kelas 9 Unik');
+
+        // Pa Risjan is blocked (403) from editing Pa Nurjaman's Kelas 9 question
+        $this->actingAs($paRisjan)
+            ->get(route('pengajar.question.edit', $q9->id))
+            ->assertStatus(403);
+
+        // Pa Risjan creating a new question without specifying tags auto-attaches Kelas 7
+        $this->actingAs($paRisjan)->post(route('pengajar.question.store'), [
+            'subject_id' => $this->subjectMath->id,
+            'type' => 'essay',
+            'difficulty' => 'easy',
+            'content' => 'Soal Baru Dari Pa Risjan',
+        ])->assertRedirect();
+
+        $newQuestion = Question::withoutGlobalScope('created_by')
+            ->where('content', 'Soal Baru Dari Pa Risjan')
+            ->firstOrFail();
+        $this->assertTrue($newQuestion->tags()->where('tags.id', $tag7->id)->exists());
+
+        // ExamPackage question picker also filters to Kelas 7 for Pa Risjan
+        $pkg = ExamPackage::withoutGlobalScope('created_by')->create([
+            'subject_id' => $this->subjectMath->id,
+            'name' => 'Paket MTK 7',
+            'created_by' => $this->admin->id,
+        ]);
+        $pkgShow = $this->actingAs($paRisjan)->get(route('pengajar.exam_package.show', $pkg->id));
+        $pkgShow->assertStatus(200);
+        $pkgShow->assertSee('Soal Pecahan Kelas 7 Unik');
+        $pkgShow->assertDontSee('Soal Persamaan Kuadrat Kelas 9 Unik');
+
+        // Unrestricted teacher still sees both Kelas 7 & Kelas 9
+        $qIndexUnrestricted = $this->actingAs($unrestricted)->get(route('pengajar.question.index'));
+        $qIndexUnrestricted->assertStatus(200);
+        $qIndexUnrestricted->assertSee('Soal Pecahan Kelas 7 Unik');
+        $qIndexUnrestricted->assertSee('Soal Persamaan Kuadrat Kelas 9 Unik');
+
+        // TeachersImport supports tingkat/tag column
+        $this->actingAs($this->admin);
+        $importer = new TeachersImport();
+        $importer->model([
+            'nama_lengkap' => 'Bu Siti Kelas 8',
+            'email' => 'siti8@test.sch.id',
+            'mata_pelajaran' => 'Matematika',
+            'tingkat' => 'Kelas 8',
+        ]);
+        $siti8 = User::where('email', 'siti8@test.sch.id')->firstOrFail();
+        $this->assertTrue($siti8->tags()->where('name', 'Kelas 8')->exists());
     }
 }

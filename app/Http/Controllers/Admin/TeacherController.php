@@ -9,10 +9,12 @@ use App\Models\ExamRoom;
 use App\Models\ExamSession;
 use App\Models\Institution;
 use App\Models\Subject;
+use App\Models\Tag;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules;
 use Maatwebsite\Excel\Facades\Excel;
@@ -55,6 +57,41 @@ class TeacherController extends Controller
         );
     }
 
+    protected function hasTagSupport(): bool
+    {
+        return Schema::hasTable('tags') && Schema::hasTable('tag_user');
+    }
+
+    /**
+     * Resolve selected existing tag IDs + any newly entered comma-separated tags.
+     */
+    protected function resolveTagIdsFromRequest(Request $request): array
+    {
+        if (!$this->hasTagSupport()) {
+            return [];
+        }
+
+        $tagIds = array_map('intval', array_filter((array) $request->input('tags', [])));
+
+        $newTagsRaw = trim((string) $request->input('new_tags', ''));
+        if ($newTagsRaw !== '') {
+            foreach (array_filter(array_map('trim', explode(',', $newTagsRaw))) as $tagName) {
+                $cleanName = trim(preg_replace('/\s+/', ' ', $tagName));
+                if ($cleanName === '') {
+                    continue;
+                }
+
+                $tag = Tag::whereRaw('LOWER(name) = ?', [mb_strtolower($cleanName)])->first();
+                if (!$tag) {
+                    $tag = Tag::create(['name' => $cleanName]);
+                }
+                $tagIds[] = (int) $tag->id;
+            }
+        }
+
+        return array_values(array_unique($tagIds));
+    }
+
     /**
      * Build filtered teachers query & summary stats shared by index and exportPdf.
      */
@@ -62,6 +99,7 @@ class TeacherController extends Controller
     {
         $user = auth()->user();
         $institutionId = (int) $user->getInstitutionId();
+        $hasTagSupport = $this->hasTagSupport();
 
         $baseQuery = User::where('role', 'pengajar');
         if ($user->role !== 'super_admin') {
@@ -75,10 +113,15 @@ class TeacherController extends Controller
             'suspended' => (clone $baseQuery)->where('status', 'suspended')->count(),
         ];
 
+        $eagerLoads = [
+            'subjects' => fn ($q) => $q->withoutGlobalScope('created_by')->orderBy('name'),
+        ];
+        if ($hasTagSupport) {
+            $eagerLoads['tags'] = fn ($q) => $q->orderBy('name');
+        }
+
         $query = (clone $baseQuery)
-            ->with([
-                'subjects' => fn ($q) => $q->withoutGlobalScope('created_by')->orderBy('name'),
-            ])
+            ->with($eagerLoads)
             ->withCount('proctorAssignments');
 
         if ($request->filled('q')) {
@@ -100,6 +143,11 @@ class TeacherController extends Controller
             });
         }
 
+        if ($hasTagSupport && $request->filled('tag_id')) {
+            $tagId = (int) $request->tag_id;
+            $query->whereHas('tags', fn ($q) => $q->where('tags.id', $tagId));
+        }
+
         $sort = $request->input('sort', 'name_asc');
         if ($sort === 'latest') {
             $query->latest();
@@ -107,7 +155,7 @@ class TeacherController extends Controller
             $query->orderByRaw('LOWER(name) ASC');
         }
 
-        return compact('query', 'stats', 'institutionId', 'user');
+        return compact('query', 'stats', 'institutionId', 'user', 'hasTagSupport');
     }
 
     /**
@@ -129,8 +177,9 @@ class TeacherController extends Controller
         $subjects = $user->role === 'super_admin'
             ? Subject::withoutGlobalScope('created_by')->orderBy('name')->get()
             : $this->getInstitutionSubjects($institutionId);
+        $tags = $data['hasTagSupport'] ? Tag::orderBy('name')->get() : collect();
 
-        return view('admin.teacher.index', compact('teachers', 'subjects', 'stats'));
+        return view('admin.teacher.index', compact('teachers', 'subjects', 'tags', 'stats'));
     }
 
     /**
@@ -153,8 +202,9 @@ class TeacherController extends Controller
     {
         $institutionId = (int) auth()->user()->getInstitutionId();
         $subjects = $this->getInstitutionSubjects($institutionId);
+        $tags = $this->hasTagSupport() ? Tag::orderBy('name')->get() : collect();
 
-        return view('admin.teacher.create', compact('subjects'));
+        return view('admin.teacher.create', compact('subjects', 'tags'));
     }
 
     /**
@@ -167,13 +217,20 @@ class TeacherController extends Controller
             'email' => mb_strtolower(trim((string) $request->input('email', ''))),
         ]);
 
-        $request->validate([
+        $rules = [
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:' . User::class],
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
             'subjects' => ['required', 'array', 'min:1'],
             'subjects.*' => [$this->scopedSubjectRule($institutionId)],
-        ], [
+            'new_tags' => ['nullable', 'string', 'max:255'],
+        ];
+        if ($this->hasTagSupport()) {
+            $rules['tags'] = ['nullable', 'array'];
+            $rules['tags.*'] = ['integer', 'exists:tags,id'];
+        }
+
+        $request->validate($rules, [
             'subjects.required' => 'Pilih minimal satu mata pelajaran.',
         ]);
 
@@ -188,6 +245,10 @@ class TeacherController extends Controller
             ]);
 
             $teacher->subjects()->sync($request->subjects);
+
+            if ($this->hasTagSupport()) {
+                $teacher->tags()->sync($this->resolveTagIdsFromRequest($request));
+            }
         });
 
         return redirect()->route('admin.teacher.index')
@@ -208,12 +269,17 @@ class TeacherController extends Controller
     public function edit(string $id)
     {
         $teacher = $this->findOwnedTeacher($id);
-        $teacher->load(['subjects' => fn ($q) => $q->withoutGlobalScope('created_by')]);
+        $eagerLoads = ['subjects' => fn ($q) => $q->withoutGlobalScope('created_by')];
+        if ($this->hasTagSupport()) {
+            $eagerLoads[] = 'tags';
+        }
+        $teacher->load($eagerLoads);
 
         $institutionId = (int) ($teacher->created_by ?: auth()->user()->getInstitutionId());
         $subjects = $this->getInstitutionSubjects($institutionId);
+        $tags = $this->hasTagSupport() ? Tag::orderBy('name')->get() : collect();
 
-        return view('admin.teacher.edit', compact('teacher', 'subjects'));
+        return view('admin.teacher.edit', compact('teacher', 'subjects', 'tags'));
     }
 
     /**
@@ -233,7 +299,12 @@ class TeacherController extends Controller
             'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:users,email,' . $teacher->id],
             'subjects' => ['required', 'array', 'min:1'],
             'subjects.*' => [$this->scopedSubjectRule($institutionId)],
+            'new_tags' => ['nullable', 'string', 'max:255'],
         ];
+        if ($this->hasTagSupport()) {
+            $rules['tags'] = ['nullable', 'array'];
+            $rules['tags.*'] = ['integer', 'exists:tags,id'];
+        }
 
         if ($request->filled('password')) {
             $rules['password'] = ['confirmed', Rules\Password::defaults()];
@@ -253,6 +324,10 @@ class TeacherController extends Controller
 
             $teacher->save();
             $teacher->subjects()->sync($request->subjects);
+
+            if ($this->hasTagSupport()) {
+                $teacher->tags()->sync($this->resolveTagIdsFromRequest($request));
+            }
         });
 
         return redirect()->route('admin.teacher.index')
@@ -268,6 +343,9 @@ class TeacherController extends Controller
 
         DB::transaction(function () use ($teacher) {
             $teacher->subjects()->detach();
+            if ($this->hasTagSupport()) {
+                $teacher->tags()->detach();
+            }
             $teacher->proctorAssignments()->detach();
             $teacher->delete();
         });
@@ -352,6 +430,9 @@ class TeacherController extends Controller
 
         DB::transaction(function () use ($ids) {
             DB::table('subject_user')->whereIn('user_id', $ids)->delete();
+            if ($this->hasTagSupport()) {
+                DB::table('tag_user')->whereIn('user_id', $ids)->delete();
+            }
             DB::table('exam_session_proctors')->whereIn('user_id', $ids)->delete();
             User::whereIn('id', $ids)->delete();
         });

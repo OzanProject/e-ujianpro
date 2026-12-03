@@ -76,6 +76,7 @@
                                     <small class="text-danger d-block mt-1">{{ $message }}</small>
                                 @enderror
                             </div>
+                            @include('admin.teacher._tag_selector', ['teacher' => $teacher])
                             <div class="form-group">
                                 <label for="password">Password (Opsional)</label>
                                 <input type="password" class="form-control @error('password') is-invalid @enderror" id="password" name="password" placeholder="Kosongkan jika tidak ingin mengubah password">

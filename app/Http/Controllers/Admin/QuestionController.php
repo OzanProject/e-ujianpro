@@ -23,6 +23,7 @@ class QuestionController extends Controller
             $subjects = $user->subjects()->orderBy('name')->get();
             $packages = \App\Models\ExamPackage::whereIn('subject_id', $subjects->pluck('id'))->get();
             $query = Question::whereIn('subject_id', $subjects->pluck('id'))->with('subject');
+            $user->scopeQuestionQueryForTeacher($query);
         } else {
             $subjects = Subject::where('created_by', auth()->user()->getInstitutionId())->orderBy('name')->get();
             $packages = \App\Models\ExamPackage::whereIn('subject_id', $subjects->pluck('id'))->get();
@@ -106,7 +107,10 @@ class QuestionController extends Controller
             ->paginate($perPage)
             ->withQueryString();
 
-        $tags = \App\Models\Tag::orderBy('name')->get();
+        $assignedTagIds = $user->assignedTagIds();
+        $tags = !empty($assignedTagIds)
+            ? $user->tags()->orderBy('name')->get()
+            : \App\Models\Tag::orderBy('name')->get();
 
         return view('admin.question.index', compact('questions', 'subjects', 'packages', 'stats', 'tags'));
     }
@@ -192,11 +196,11 @@ class QuestionController extends Controller
         $user = auth()->user();
 
         if ($user->role === 'pengajar') {
-            if (!$user->subjects->contains($question->subject_id)) {
+            if (!$user->canAccessQuestion($question)) {
                 abort(403, 'Akses Ditolak.');
             }
 
-            $subjects = $user->subjects;
+            $subjects = $user->subjects()->orderBy('name')->get();
             $readingTexts = \App\Models\ReadingText::whereIn('subject_id', $subjects->pluck('id'))->get();
             $questionGroups = \App\Models\QuestionGroup::whereIn('subject_id', $subjects->pluck('id'))->get();
         } else {
@@ -216,6 +220,11 @@ class QuestionController extends Controller
      */
     public function update(UpdateQuestionRequest $request, Question $question)
     {
+        $user = auth()->user();
+        if ($user->role === 'pengajar' && !$user->canAccessQuestion($question)) {
+            abort(403, 'Akses Ditolak.');
+        }
+
         try {
             DB::beginTransaction();
 
@@ -300,6 +309,11 @@ class QuestionController extends Controller
 
     public function preview(Question $question)
     {
+        $user = auth()->user();
+        if ($user->role === 'pengajar' && !$user->canAccessQuestion($question)) {
+            abort(403, 'Akses Ditolak.');
+        }
+
         $question->load(['options', 'subject', 'readingText']);
 
         return view('admin.question.preview', compact('question'));
@@ -309,7 +323,7 @@ class QuestionController extends Controller
      * Remove multiple resources from storage.
      */
     /**
-     * Resolve authorized questions owned by the current institution (and teacher's assigned subjects).
+     * Resolve authorized questions owned by the current institution (and teacher's assigned subjects/tags).
      */
     protected function getAuthorizedBulkQuestions(array $ids)
     {
@@ -325,6 +339,7 @@ class QuestionController extends Controller
         if ($user->role === 'pengajar') {
             $allowedSubjectIds = $user->subjects()->pluck('subjects.id')->all();
             $query->whereIn('subject_id', $allowedSubjectIds);
+            $user->scopeQuestionQueryForTeacher($query);
         }
 
         return $query->get();
@@ -490,7 +505,8 @@ class QuestionController extends Controller
     public function destroy(Question $question)
     {
         try {
-            if (auth()->user()->role === 'pengajar' && $question->created_by !== auth()->user()->getInstitutionId()) {
+            $user = auth()->user();
+            if ($user->role === 'pengajar' && !$user->canAccessQuestion($question)) {
                 return back()->with('error', 'Anda tidak memiliki akses untuk menghapus soal ini.');
             }
 
@@ -499,6 +515,26 @@ class QuestionController extends Controller
             return back()->with('success', 'Soal berhasil dihapus.');
         } catch (\Throwable $e) {
             return back()->with('error', 'Gagal menghapus soal: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Attach teacher's assigned teaching tags to newly imported questions so they stay accessible.
+     */
+    protected function attachTeacherAssignedTagsToImportedQuestions($user, int $subjectId, int $maxIdBefore): void
+    {
+        $assignedTagIds = $user->assignedTagIds();
+        if (empty($assignedTagIds)) {
+            return;
+        }
+
+        $newQuestions = Question::withoutGlobalScope('created_by')
+            ->where('subject_id', $subjectId)
+            ->where('id', '>', $maxIdBefore)
+            ->get();
+
+        foreach ($newQuestions as $q) {
+            $q->tags()->syncWithoutDetaching($assignedTagIds);
         }
     }
 
@@ -531,10 +567,12 @@ class QuestionController extends Controller
 
         try {
             $extension = strtolower($request->file('file')->getClientOriginalExtension());
+            $maxIdBefore = (int) (Question::withoutGlobalScope('created_by')->max('id') ?? 0);
 
             if ($extension === 'zip') {
                 $importer = new \App\Services\ZipQuestionImporter($request->subject_id);
                 $result = $importer->import($request->file('file')->path());
+                $this->attachTeacherAssignedTagsToImportedQuestions($user, (int) $request->subject_id, $maxIdBefore);
 
                 if (!empty($result['errors'])) {
                     session()->flash('error_list', $result['errors']);
@@ -554,6 +592,7 @@ class QuestionController extends Controller
             if ($extension === 'docx') {
                 $importer = new \App\Services\WordQuestionImporter($request->subject_id);
                 $result = $importer->import($request->file('file')->path());
+                $this->attachTeacherAssignedTagsToImportedQuestions($user, (int) $request->subject_id, $maxIdBefore);
 
                 if (!empty($result['errors'])) {
                     session()->flash('error_list', $result['errors']);
@@ -566,6 +605,7 @@ class QuestionController extends Controller
 
             $excelImporter = new \App\Imports\QuestionsImport($request->subject_id);
             \Maatwebsite\Excel\Facades\Excel::import($excelImporter, $request->file('file'));
+            $this->attachTeacherAssignedTagsToImportedQuestions($user, (int) $request->subject_id, $maxIdBefore);
 
             if (!empty($excelImporter->errors)) {
                 session()->flash('error_list', $excelImporter->errors);
@@ -846,10 +886,13 @@ class QuestionController extends Controller
 
         if ($user->role === 'pengajar') {
             $subjects = $user->subjects;
-            $query->whereIn('subject_id', $subjects->pluck('id'))
-                ->where(function ($q) use ($user) {
+            $query->whereIn('subject_id', $subjects->pluck('id'));
+            $user->scopeQuestionQueryForTeacher($query);
+            if (empty($user->assignedTagIds())) {
+                $query->where(function ($q) use ($user) {
                     $q->where('created_by', $user->id)->orWhereNull('created_by');
                 });
+            }
         } else {
             $subjects = Subject::where('created_by', $user->getInstitutionId())->get();
             $query->whereIn('subject_id', $subjects->pluck('id'));
@@ -897,10 +940,13 @@ class QuestionController extends Controller
 
         if ($user->role === 'pengajar') {
             $subjects = $user->subjects;
-            $query->whereIn('subject_id', $subjects->pluck('id'))
-                ->where(function ($q) use ($user) {
+            $query->whereIn('subject_id', $subjects->pluck('id'));
+            $user->scopeQuestionQueryForTeacher($query);
+            if (empty($user->assignedTagIds())) {
+                $query->where(function ($q) use ($user) {
                     $q->where('created_by', $user->id)->orWhereNull('created_by');
                 });
+            }
         } else {
             $subjects = Subject::where('created_by', auth()->user()->getInstitutionId())->get();
             $query->whereIn('subject_id', $subjects->pluck('id'));
@@ -1142,7 +1188,12 @@ class QuestionController extends Controller
      */
     private function syncTags(Question $question, ?string $tags): void
     {
+        $assignedTagIds = auth()->check() ? auth()->user()->assignedTagIds() : [];
+
         if ($tags === null) {
+            if (!empty($assignedTagIds)) {
+                $question->tags()->syncWithoutDetaching($assignedTagIds);
+            }
             return;
         }
 
@@ -1156,6 +1207,10 @@ class QuestionController extends Controller
 
             $tag = \App\Models\Tag::firstOrCreate(['name' => $name]);
             $tagIds[] = $tag->id;
+        }
+
+        if (!empty($assignedTagIds)) {
+            $tagIds = array_values(array_unique(array_merge($tagIds, $assignedTagIds)));
         }
 
         $question->tags()->sync($tagIds);

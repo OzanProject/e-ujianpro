@@ -110,19 +110,29 @@
                         <!-- Filter & Search -->
                         <form action="{{ route('admin.teacher.index') }}" method="GET" class="mb-3">
                             <div class="row">
-                                <div class="col-md-3 mb-2">
+                                <div class="col-md-2 mb-2">
                                     <input type="text"
                                            name="q"
                                            value="{{ request('q') }}"
                                            class="form-control form-control-sm"
                                            placeholder="Cari nama atau email...">
                                 </div>
-                                <div class="col-md-3 mb-2">
+                                <div class="col-md-2 mb-2">
                                     <select name="subject_id" class="form-control form-control-sm">
-                                        <option value="">-- Semua Mata Pelajaran --</option>
+                                        <option value="">-- Semua Mapel --</option>
                                         @foreach($subjects as $subj)
                                             <option value="{{ $subj->id }}" {{ request('subject_id') == $subj->id ? 'selected' : '' }}>
                                                 {{ $subj->name }}
+                                            </option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                                <div class="col-md-2 mb-2">
+                                    <select name="tag_id" class="form-control form-control-sm">
+                                        <option value="">-- Semua Tag --</option>
+                                        @foreach($tags as $tag)
+                                            <option value="{{ $tag->id }}" {{ request('tag_id') == $tag->id ? 'selected' : '' }}>
+                                                {{ $tag->name }}
                                             </option>
                                         @endforeach
                                     </select>
@@ -145,7 +155,7 @@
                                     <button type="submit" class="btn btn-primary btn-sm flex-fill mr-1">
                                         <i class="fas fa-search"></i> Filter
                                     </button>
-                                    @if(request()->anyFilled(['q', 'status', 'subject_id', 'sort']))
+                                    @if(request()->anyFilled(['q', 'status', 'subject_id', 'tag_id', 'sort']))
                                         <a href="{{ route('admin.teacher.index') }}" class="btn btn-default btn-sm" title="Reset Filter">
                                             <i class="fas fa-undo"></i>
                                         </a>
@@ -194,6 +204,13 @@
                                                 @empty
                                                     <span class="text-muted small">Belum ada mapel</span>
                                                 @endforelse
+                                                @if($teacher->relationLoaded('tags') && $teacher->tags->isNotEmpty())
+                                                    <div class="mt-1">
+                                                        @foreach($teacher->tags as $tag)
+                                                            <span class="badge badge-info mb-1"><i class="fas fa-tag mr-1"></i>{{ $tag->name }}</span>
+                                                        @endforeach
+                                                    </div>
+                                                @endif
                                             </td>
                                             <td class="align-middle text-center">
                                                 @if($teacher->proctor_assignments_count > 0)

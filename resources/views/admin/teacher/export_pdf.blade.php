@@ -43,6 +43,9 @@
                     <td>{{ $teacher->email }}</td>
                     <td>
                         {{ $teacher->subjects->pluck('name')->implode(', ') ?: '-' }}
+                        @if($teacher->relationLoaded('tags') && $teacher->tags->isNotEmpty())
+                            <div class="text-muted">Tag: {{ $teacher->tags->pluck('name')->implode(', ') }}</div>
+                        @endif
                     </td>
                     <td class="text-center">
                         {{ $teacher->proctor_assignments_count > 0 ? $teacher->proctor_assignments_count . ' Sesi' : '-' }}

@@ -82,6 +82,58 @@ class User extends Authenticatable
         return $this->belongsToMany(Subject::class);
     }
 
+    public function tags()
+    {
+        return $this->belongsToMany(Tag::class);
+    }
+
+    /**
+     * Tag IDs restricting what questions this teacher ('pengajar') can access.
+     * Empty array means unrestricted across all tags of their assigned subjects.
+     */
+    public function assignedTagIds(): array
+    {
+        if ($this->role !== 'pengajar' || !\Illuminate\Support\Facades\Schema::hasTable('tag_user')) {
+            return [];
+        }
+
+        return $this->tags()->pluck('tags.id')->map(fn ($id) => (int) $id)->all();
+    }
+
+    /**
+     * Restrict a Question query to the teacher's assigned tags when configured.
+     */
+    public function scopeQuestionQueryForTeacher($query)
+    {
+        $tagIds = $this->assignedTagIds();
+        if (!empty($tagIds)) {
+            $query->whereHas('tags', fn ($q) => $q->whereIn('tags.id', $tagIds));
+        }
+
+        return $query;
+    }
+
+    /**
+     * Verify whether this teacher can view/edit/delete the given question.
+     */
+    public function canAccessQuestion(Question $question): bool
+    {
+        if ($this->role !== 'pengajar') {
+            return (int) $question->created_by === (int) $this->getInstitutionId();
+        }
+
+        if (!$this->subjects()->where('subjects.id', $question->subject_id)->exists()) {
+            return false;
+        }
+
+        $tagIds = $this->assignedTagIds();
+        if (empty($tagIds)) {
+            return true;
+        }
+
+        return $question->tags()->whereIn('tags.id', $tagIds)->exists();
+    }
+
     public function examRoom()
     {
         return $this->belongsTo(ExamRoom::class);
