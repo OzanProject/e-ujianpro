@@ -20,11 +20,11 @@ class QuestionController extends Controller
         $user = auth()->user();
 
         if ($user->role === 'pengajar') {
-            $subjects = $user->subjects;
+            $subjects = $user->subjects()->orderBy('name')->get();
             $packages = \App\Models\ExamPackage::whereIn('subject_id', $subjects->pluck('id'))->get();
             $query = Question::whereIn('subject_id', $subjects->pluck('id'))->with('subject');
         } else {
-            $subjects = Subject::where('created_by', auth()->user()->getInstitutionId())->get();
+            $subjects = Subject::where('created_by', auth()->user()->getInstitutionId())->orderBy('name')->get();
             $packages = \App\Models\ExamPackage::whereIn('subject_id', $subjects->pluck('id'))->get();
             $query = Question::whereIn('subject_id', $subjects->pluck('id'))->with('subject');
         }
@@ -308,19 +308,54 @@ class QuestionController extends Controller
     /**
      * Remove multiple resources from storage.
      */
+    /**
+     * Resolve authorized questions owned by the current institution (and teacher's assigned subjects).
+     */
+    protected function getAuthorizedBulkQuestions(array $ids)
+    {
+        $user = auth()->user();
+        $institutionId = (int) $user->getInstitutionId();
+
+        $query = Question::withoutGlobalScope('created_by')->whereIn('id', $ids);
+
+        if ($user->role !== 'super_admin') {
+            $query->where('created_by', $institutionId);
+        }
+
+        if ($user->role === 'pengajar') {
+            $allowedSubjectIds = $user->subjects()->pluck('subjects.id')->all();
+            $query->whereIn('subject_id', $allowedSubjectIds);
+        }
+
+        return $query->get();
+    }
+
+    /**
+     * Remove multiple resources from storage.
+     */
     public function bulkDestroy(Request $request)
     {
         $request->validate([
-            'ids' => 'required|array',
-            'ids.*' => 'exists:questions,id',
+            'ids' => 'required|array|min:1',
+            'ids.*' => 'integer|exists:questions,id',
         ]);
 
         try {
-            Question::whereIn('id', $request->ids)->delete();
+            $questions = $this->getAuthorizedBulkQuestions($request->ids);
+            if ($questions->isEmpty()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Tidak ada soal yang valid untuk dihapus.',
+                ], 403);
+            }
+
+            Question::withoutGlobalScope('created_by')
+                ->whereIn('id', $questions->pluck('id'))
+                ->delete();
 
             return response()->json([
                 'success' => true,
-                'message' => count($request->ids) . ' soal berhasil dihapus.',
+                'message' => $questions->count() . ' soal berhasil dihapus.',
             ]);
         } catch (\Throwable $e) {
             return response()->json([
@@ -336,13 +371,20 @@ class QuestionController extends Controller
     public function bulkTag(Request $request)
     {
         $request->validate([
-            'ids' => 'required|array',
-            'ids.*' => 'exists:questions,id',
+            'ids' => 'required|array|min:1',
+            'ids.*' => 'integer|exists:questions,id',
             'tags' => 'required|string'
         ]);
 
         try {
-            $questions = Question::whereIn('id', $request->ids)->get();
+            $questions = $this->getAuthorizedBulkQuestions($request->ids);
+            if ($questions->isEmpty()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Tidak ada soal yang valid untuk diberi tag.',
+                ], 403);
+            }
+
             $tagNames = array_filter(array_map('trim', explode(',', $request->tags)));
             $tagIds = [];
 
@@ -355,22 +397,89 @@ class QuestionController extends Controller
             }
 
             foreach ($questions as $question) {
-                // Security check for teachers
-                if (auth()->user()->role === 'pengajar' && $question->created_by !== auth()->user()->getInstitutionId()) {
-                    continue;
-                }
-                // Append tags
                 $question->tags()->syncWithoutDetaching($tagIds);
             }
 
             return response()->json([
                 'success' => true,
-                'message' => count($request->ids) . ' soal berhasil ditambahkan tag.',
+                'message' => $questions->count() . ' soal berhasil ditambahkan tag.',
             ]);
         } catch (\Throwable $e) {
             return response()->json([
                 'success' => false,
                 'message' => 'Gagal menambahkan tag: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * Move multiple questions to another subject owned by the institution (and teacher if pengajar).
+     */
+    public function bulkMoveSubject(Request $request)
+    {
+        $user = auth()->user();
+        $institutionId = (int) $user->getInstitutionId();
+
+        $request->validate([
+            'ids' => 'required|array|min:1',
+            'ids.*' => 'integer|exists:questions,id',
+            'target_subject_id' => 'required|integer|exists:subjects,id',
+        ]);
+
+        try {
+            $targetSubjectQuery = Subject::withoutGlobalScope('created_by')
+                ->where('id', (int) $request->target_subject_id);
+
+            if ($user->role !== 'super_admin') {
+                $targetSubjectQuery->where('created_by', $institutionId);
+            }
+
+            $targetSubject = $targetSubjectQuery->first();
+            if (!$targetSubject) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Mata pelajaran tujuan tidak ditemukan di lembaga Anda.',
+                ], 403);
+            }
+
+            if ($user->role === 'pengajar' && !$user->subjects()->where('subjects.id', $targetSubject->id)->exists()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Anda tidak mengampu mata pelajaran tujuan tersebut.',
+                ], 403);
+            }
+
+            $questions = $this->getAuthorizedBulkQuestions($request->ids);
+            if ($questions->isEmpty()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Tidak ada soal yang valid untuk dipindahkan.',
+                ], 403);
+            }
+
+            DB::transaction(function () use ($questions, $targetSubject) {
+                $changedIds = $questions
+                    ->filter(fn ($q) => (int) $q->subject_id !== (int) $targetSubject->id)
+                    ->pluck('id');
+
+                if ($changedIds->isNotEmpty()) {
+                    Question::withoutGlobalScope('created_by')
+                        ->whereIn('id', $changedIds)
+                        ->update([
+                            'subject_id' => $targetSubject->id,
+                            'question_group_id' => null,
+                        ]);
+                }
+            });
+
+            return response()->json([
+                'success' => true,
+                'message' => $questions->count() . " soal berhasil dipindahkan ke mata pelajaran {$targetSubject->name}.",
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Gagal memindahkan mata pelajaran soal: ' . $e->getMessage(),
             ], 500);
         }
     }

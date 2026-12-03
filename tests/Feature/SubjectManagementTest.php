@@ -110,11 +110,26 @@ class SubjectManagementTest extends TestCase
         Schema::create('questions', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('subject_id');
+            $table->unsignedBigInteger('reading_text_id')->nullable();
+            $table->unsignedBigInteger('question_group_id')->nullable();
             $table->longText('content');
             $table->string('type')->default('multiple_choice');
             $table->string('difficulty')->default('easy');
             $table->unsignedBigInteger('created_by')->nullable();
             $table->timestamps();
+        });
+
+        Schema::create('tags', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('slug')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('question_tag', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('question_id');
+            $table->unsignedBigInteger('tag_id');
         });
 
         Schema::create('exam_sessions', function (Blueprint $table) {
@@ -270,5 +285,87 @@ class SubjectManagementTest extends TestCase
 
         $this->assertStringEndsWith('7', $subj7->code);
         $this->assertStringEndsWith('9', $subj9->code);
+    }
+
+    public function test_bulk_move_subject_moves_tagged_questions_and_enforces_ownership(): void
+    {
+        $mtkUmum = Subject::withoutGlobalScope('created_by')->create([
+            'code' => 'MTK',
+            'name' => 'Matematika',
+            'created_by' => $this->admin->id,
+        ]);
+        $mtk7 = Subject::withoutGlobalScope('created_by')->create([
+            'code' => 'MTK-7',
+            'name' => 'Matematika Kelas 7',
+            'created_by' => $this->admin->id,
+        ]);
+        $mtk9 = Subject::withoutGlobalScope('created_by')->create([
+            'code' => 'MTK-9',
+            'name' => 'Matematika Kelas 9',
+            'created_by' => $this->admin->id,
+        ]);
+        $otherSubject = Subject::withoutGlobalScope('created_by')->create([
+            'code' => 'MTK-B',
+            'name' => 'Matematika Sekolah Lain',
+            'created_by' => $this->otherAdmin->id,
+        ]);
+
+        $q1 = Question::withoutGlobalScope('created_by')->create([
+            'subject_id' => $mtkUmum->id,
+            'content' => 'Soal Aljabar Kelas 7',
+            'created_by' => $this->admin->id,
+        ]);
+        $q2 = Question::withoutGlobalScope('created_by')->create([
+            'subject_id' => $mtkUmum->id,
+            'content' => 'Soal Bangun Ruang Kelas 9',
+            'created_by' => $this->admin->id,
+        ]);
+
+        $tagId = DB::table('tags')->insertGetId([
+            'name' => 'Kelas 7',
+            'slug' => 'kelas-7',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('question_tag')->insert(['question_id' => $q1->id, 'tag_id' => $tagId]);
+
+        // Cross-institution move rejected
+        $this->actingAs($this->admin)
+            ->postJson(route('admin.question.bulk_move_subject'), [
+                'ids' => [$q1->id],
+                'target_subject_id' => $otherSubject->id,
+            ])
+            ->assertStatus(403);
+
+        // Admin moves tagged q1 from MTK to Matematika Kelas 7 cleanly while preserving tag
+        $res = $this->actingAs($this->admin)
+            ->postJson(route('admin.question.bulk_move_subject'), [
+                'ids' => [$q1->id],
+                'target_subject_id' => $mtk7->id,
+            ]);
+        $res->assertStatus(200)->assertJson(['success' => true]);
+
+        $this->assertEquals($mtk7->id, $q1->fresh()->subject_id);
+        $this->assertEquals($mtkUmum->id, $q2->fresh()->subject_id);
+        $this->assertDatabaseHas('question_tag', ['question_id' => $q1->id, 'tag_id' => $tagId]);
+
+        // Pengajar assigned to MTK-7 only cannot move into unassigned MTK-9
+        $paRisjan = User::create([
+            'name' => 'Pa Risjan',
+            'email' => 'risjan.move@smpna.sch.id',
+            'password' => Hash::make('password'),
+            'role' => 'pengajar',
+            'status' => 'active',
+            'created_by' => $this->admin->id,
+        ]);
+        $paRisjan->subjects()->sync([$mtk7->id]);
+
+        $this->actingAs($paRisjan)
+            ->postJson(route('pengajar.question.bulk_move_subject'), [
+                'ids' => [$q1->id],
+                'target_subject_id' => $mtk9->id,
+            ])
+            ->assertStatus(403);
+        $this->assertEquals($mtk7->id, $q1->fresh()->subject_id);
     }
 }

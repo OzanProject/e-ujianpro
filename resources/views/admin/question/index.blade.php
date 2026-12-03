@@ -167,6 +167,9 @@
                             <button type="button" class="btn btn-warning btn-sm rounded-pill px-3 shadow-sm mr-2 mb-2 mb-sm-0" data-toggle="modal" data-target="#bulkTagModal">
                                 <i class="fas fa-tags mr-1"></i> Tambah Tag (<span class="selectedCount">0</span>)
                             </button>
+                            <button type="button" class="btn btn-info btn-sm rounded-pill px-3 shadow-sm mr-2 mb-2 mb-sm-0" data-toggle="modal" data-target="#bulkMoveSubjectModal">
+                                <i class="fas fa-exchange-alt mr-1"></i> Pindah Mapel (<span class="selectedCount">0</span>)
+                            </button>
                             <button type="button" id="btnBulkDelete" class="btn btn-danger btn-sm rounded-pill px-3 shadow-sm mb-2 mb-sm-0">
                                 <i class="fas fa-trash mr-1"></i> Hapus (<span class="selectedCount">0</span>)
                             </button>
@@ -509,6 +512,43 @@
     </div>
 </div>
 
+{{-- Bulk Move Subject Modal --}}
+<div class="modal fade" id="bulkMoveSubjectModal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered" role="document">
+        <div class="modal-content border-0 shadow-lg rounded-lg">
+            <div class="modal-header bg-info text-white border-bottom-0 py-3">
+                <h5 class="modal-title font-weight-bold">
+                    <i class="fas fa-exchange-alt mr-2"></i> Pindah Mata Pelajaran Massal
+                </h5>
+                <button type="button" class="close text-white" data-dismiss="modal" aria-label="Close">
+                    <span aria-hidden="true">&times;</span>
+                </button>
+            </div>
+            <div class="modal-body p-4">
+                <div class="alert alert-info small mb-3">
+                    <i class="fas fa-lightbulb mr-1"></i>
+                    Filter soal berdasarkan <strong>Tag</strong> (misal <em>Kelas 7</em>), pilih soalnya, lalu pindahkan sekaligus ke Mapel per tingkat (misal <em>Matematika Kelas 7</em>) agar hak akses guru &amp; koreksi otomatis terpisah.
+                </div>
+                <div class="form-group mb-0">
+                    <label class="font-weight-bold text-dark">Mata Pelajaran Tujuan</label>
+                    <select id="bulkTargetSubjectId" class="form-control" required>
+                        <option value="">-- Pilih Mata Pelajaran Tujuan --</option>
+                        @foreach($subjects as $subj)
+                            <option value="{{ $subj->id }}">[{{ $subj->code }}] {{ $subj->name }}</option>
+                        @endforeach
+                    </select>
+                </div>
+            </div>
+            <div class="modal-footer bg-light border-top-0">
+                <button type="button" class="btn btn-secondary rounded-pill px-4 shadow-sm font-weight-bold" data-dismiss="modal">Batal</button>
+                <button type="button" id="btnSubmitBulkMoveSubject" class="btn btn-info rounded-pill px-4 shadow-sm font-weight-bold">
+                    <i class="fas fa-check mr-1"></i> Pindahkan Soal
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
 @include('admin.question._import_modal')
 
 @push('scripts')
@@ -608,6 +648,43 @@
                 error: function(err) {
                     btn.prop('disabled', false).html('<i class="fas fa-save mr-1"></i> Simpan Tag');
                     Swal.fire('Oops!', 'Gagal menambahkan tag massal.', 'error');
+                }
+            });
+        });
+
+        // Bulk Move Subject Process
+        $('#btnSubmitBulkMoveSubject').on('click', function() {
+            var selectedIds = [];
+            $('.q-checkbox:checked').each(function() {
+                selectedIds.push($(this).val());
+            });
+            var targetSubjectId = $('#bulkTargetSubjectId').val();
+
+            if (!targetSubjectId) {
+                Swal.fire('Error', 'Pilih mata pelajaran tujuan terlebih dahulu.', 'error');
+                return;
+            }
+
+            var btn = $(this);
+            btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin mr-1"></i> Memindahkan...');
+
+            $.ajax({
+                url: "{{ $user->role === 'pengajar' ? route('pengajar.question.bulk_move_subject') : route('admin.question.bulk_move_subject') }}",
+                method: "POST",
+                data: {
+                    _token: "{{ csrf_token() }}",
+                    ids: selectedIds,
+                    target_subject_id: targetSubjectId
+                },
+                success: function(response) {
+                    Swal.fire('Berhasil!', response.message, 'success').then(() => {
+                        location.reload();
+                    });
+                },
+                error: function(xhr) {
+                    btn.prop('disabled', false).html('<i class="fas fa-check mr-1"></i> Pindahkan Soal');
+                    var errMsg = (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Gagal memindahkan mata pelajaran soal.';
+                    Swal.fire('Oops!', errMsg, 'error');
                 }
             });
         });
