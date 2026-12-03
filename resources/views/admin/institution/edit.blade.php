@@ -78,6 +78,39 @@
                                 <label for="city">Kota / Kabupaten (untuk Titimangsa)</label>
                                 <input type="text" class="form-control" id="city" name="city" value="{{ old('city', $institution->city) }}" placeholder="Contoh: Kab. Cianjur">
                             </div>
+
+                            <div class="my-4 border-top"></div>
+                            <h5 class="text-primary mb-3"><i class="fas fa-lightbulb mr-1"></i> Kata-Kata Motivasi Dashboard Siswa</h5>
+
+                            <div class="form-group">
+                                <div class="custom-control custom-switch">
+                                    <input type="checkbox" class="custom-control-input" id="show_student_motivation" name="show_student_motivation" value="1" {{ old('show_student_motivation', $institution->show_student_motivation ?? true) ? 'checked' : '' }}>
+                                    <label class="custom-control-label font-weight-bold" for="show_student_motivation">Tampilkan di Dashboard Siswa</label>
+                                </div>
+                            </div>
+
+                            <div class="form-group">
+                                <label for="student_motivation">Pesan / Kutipan Motivasi</label>
+                                <textarea class="form-control" id="student_motivation" name="student_motivation" rows="3" maxlength="1000" placeholder="{{ \App\Models\Institution::DEFAULT_STUDENT_MOTIVATION }}">{{ old('student_motivation', $institution->student_motivation) }}</textarea>
+                                <small class="text-muted">Ditampilkan di halaman dashboard siswa. Kosongkan untuk memakai pesan bawaan.</small>
+                            </div>
+
+                            <div class="form-group">
+                                <label for="student_motivation_author">Penulis / Pengirim (Opsional)</label>
+                                <input type="text" class="form-control" id="student_motivation_author" name="student_motivation_author" maxlength="120" value="{{ old('student_motivation_author', $institution->student_motivation_author) }}" placeholder="Contoh: Kepala Sekolah / Tim Kurikulum">
+                            </div>
+
+                            <div class="p-3 rounded border" style="background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%); border-color: #fde68a !important;">
+                                <div class="small font-weight-bold text-uppercase mb-1" style="color: #b45309; letter-spacing: 0.04em;">
+                                    <i class="fas fa-quote-left mr-1"></i> Preview Tampilan Siswa
+                                </div>
+                                <div id="motivation_preview_text" class="font-weight-bold text-dark" style="font-size: 0.95rem; line-height: 1.5;">
+                                    "{{ old('student_motivation', $institution->student_motivation) ?: \App\Models\Institution::DEFAULT_STUDENT_MOTIVATION }}"
+                                </div>
+                                <div id="motivation_preview_author" class="small mt-1" style="color: #92400e;">
+                                    — {{ old('student_motivation_author', $institution->student_motivation_author) ?: ($institution->name ?: 'Pengelola Ujian') }}
+                                </div>
+                            </div>
                         </div>
                         <div class="col-md-6">
                             <div class="form-group">
@@ -262,6 +295,27 @@
                 .replace(/-+/g, '-')      // Replace multiple - with single -
                 .trim();
             subdomainInput.value = slug;
+        });
+    }
+
+    const motivationInput = document.getElementById('student_motivation');
+    const motivationAuthorInput = document.getElementById('student_motivation_author');
+    const motivationPreviewText = document.getElementById('motivation_preview_text');
+    const motivationPreviewAuthor = document.getElementById('motivation_preview_author');
+    const defaultMotivation = @json(\App\Models\Institution::DEFAULT_STUDENT_MOTIVATION);
+    const defaultAuthor = @json($institution->name ?: 'Pengelola Ujian');
+
+    if (motivationInput && motivationPreviewText) {
+        motivationInput.addEventListener('input', function () {
+            const val = this.value.trim();
+            motivationPreviewText.textContent = '"' + (val !== '' ? val : defaultMotivation) + '"';
+        });
+    }
+
+    if (motivationAuthorInput && motivationPreviewAuthor) {
+        motivationAuthorInput.addEventListener('input', function () {
+            const val = this.value.trim();
+            motivationPreviewAuthor.textContent = '— ' + (val !== '' ? val : defaultAuthor);
         });
     }
 </script>

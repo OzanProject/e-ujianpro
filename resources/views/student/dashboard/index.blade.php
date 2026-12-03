@@ -48,6 +48,44 @@
         </div>
     </div>
 
+    @php
+        $motivation = isset($institution) && $institution
+            ? $institution->getEffectiveStudentMotivation()
+            : [
+                'text' => \App\Models\Institution::DEFAULT_STUDENT_MOTIVATION,
+                'author' => 'Pengelola Ujian',
+                'is_default' => true,
+            ];
+    @endphp
+
+    @if($motivation)
+        <!-- Motivation Banner -->
+        <div class="row">
+            <div class="col-lg-12 mb-4">
+                <div class="card border-0 shadow-sm mb-0" style="background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%); border-left: 5px solid #f59e0b !important; border-radius: 0.9rem;">
+                    <div class="card-body p-3 p-md-4 d-flex align-items-start">
+                        <div class="mr-3 d-flex align-items-center justify-content-center flex-shrink-0" style="width: 44px; height: 44px; border-radius: 12px; background: #fde68a; color: #b45309;">
+                            <i class="fas fa-quote-left"></i>
+                        </div>
+                        <div class="flex-grow-1">
+                            <div class="text-uppercase font-weight-bold mb-1" style="font-size: 0.75rem; letter-spacing: 0.06em; color: #b45309;">
+                                Pesan Semangat Hari Ini
+                            </div>
+                            <p class="mb-1 font-weight-bold text-dark" style="font-size: 1rem; line-height: 1.55;">
+                                &ldquo;{!! nl2br(e($motivation['text'])) !!}&rdquo;
+                            </p>
+                            @if(!empty($motivation['author']))
+                                <div class="font-weight-bold" style="font-size: 0.85rem; color: #92400e;">
+                                    &mdash; {{ $motivation['author'] }}
+                                </div>
+                            @endif
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    @endif
+
     <!-- Upcoming Exams Section -->
     <div class="row">
         <div class="col-lg-12 mb-4">
